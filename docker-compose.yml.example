@@ -3,7 +3,7 @@
 name: xperia-sp
 
 x-defaults: &defaults
-  image: ghcr.io/djmanri3/xperia-sp-emulator:
+  image: ghcr.io/djmanri3/xperia-sp-emulator
   platform: linux/amd64
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
