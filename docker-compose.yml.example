@@ -1,0 +1,98 @@
+# Set XPERIA_IMAGE to the image published by the Docker workflow.
+# Example: ghcr.io/owner/repository:latest
+name: xperia-sp
+
+x-defaults: &defaults
+  image: "${XPERIA_IMAGE:?Set XPERIA_IMAGE to the GHCR image in .env}"
+  platform: linux/amd64
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  restart: unless-stopped
+
+x-app: &app
+  <<: *defaults
+  user: "1000:1000"
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=512m
+  pids_limit: 150
+
+services:
+  sdk:
+    <<: *defaults
+    restart: "no"
+    volumes: [sdk:/sdk]
+    command: sh setup-sdk.sh
+
+  uplink:
+    <<: *defaults
+    user: "0:0"
+    command: sh network.sh
+    networks: [xperia]
+    volumes: ["./config:/config:ro"]
+    environment:
+      XPERIA_OFFLINE: "${XPERIA_OFFLINE:-false}"
+    cap_add: [NET_ADMIN, SETPCAP]
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=2m"]
+    pids_limit: 16
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 2s
+      timeout: 1s
+      retries: 10
+
+  engine:
+    <<: *app
+    network_mode: service:uplink
+    environment:
+      XPERIA_SDCARD: "${XPERIA_SDCARD_DIR:+enabled}"
+      XPERIA_OFFLINE: "${XPERIA_OFFLINE:-false}"
+    depends_on:
+      sdk:
+        condition: service_completed_successfully
+      uplink:
+        condition: service_healthy
+    stop_grace_period: 25s
+    mem_limit: 2800m
+    cpus: ${XPERIA_CPUS:-4}
+    volumes:
+      - ./config:/config:ro
+      - type: bind
+        source: "${XPERIA_SDCARD_DIR:-./microSD}"
+        target: /microsd
+        read_only: ${XPERIA_SDCARD_READ_ONLY:-false}
+      - sdk:/sdk:ro
+      - ./data:/data
+      - ipc:/ipc
+    command: sh start-engine.sh
+
+  web:
+    <<: *app
+    depends_on: [engine]
+    ports: ["127.0.0.1:8180:8080"]
+    volumes: ["ipc:/ipc:ro"]
+    mem_limit: 768m
+    cpus: 2
+    command: >-
+      python3 -m uvicorn web:app --host 0.0.0.0 --port 8080
+      --no-access-log --ws-max-size 4096
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/status', timeout=3).close()"
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  sdk:
+  ipc:
+
+networks:
+  xperia:
+    driver: bridge
+    internal: ${XPERIA_OFFLINE:-false}

@@ -1,0 +1,182 @@
+import {useEffect,useRef,useState,PointerEvent} from 'react'
+import {createRoot} from 'react-dom/client'
+import {Power,RotateCw,Camera,Volume2,VolumeX,Volume1,Maximize,RotateCcw,Terminal,Upload,ChevronDown,ChevronRight,Smartphone,Cpu,FolderUp,Settings2,Keyboard,HardDrive,ArrowLeft,House,PanelsTopLeft,X,Activity,Monitor,Save,ArchiveRestore,Trash2,Check,Command} from 'lucide-react'
+import {Stream,request,ws} from './stream'
+import {Waves} from './Waves'
+import './style.css'
+
+type Item={id:string,name:string,model:string,android:string,build:string,region:string,sha256:string,saved:boolean,compatible:boolean,blocks:Record<string,number>}
+type Status={state:string,engine:boolean,items:Item[],active:string|null,packets:number}
+const colors=['Negro','Blanco','Rojo']
+function App(){
+ const [status,setStatus]=useState<Status>({state:'Conectando',engine:false,items:[],active:null,packets:0})
+ const [selected,select]=useState(''),[color,paint]=useState(localStorage.color||'Negro')
+ const [modal,open]=useState(''),[busy,wait]=useState(''),[message,notify]=useState(''),[logs,log]=useState('')
+ const [angle,turn]=useState(false),[ram,memory]=useState(1024),[sound,mute]=useState(false)
+ const [stats,report]=useState({mode:'',fps:0,peak:0}),[level,setLevel]=useState(50)
+ const video=useRef<HTMLVideoElement>(null),canvas=useRef<HTMLCanvasElement>(null),stage=useRef<HTMLElement>(null)
+ const stream=useRef<Stream|null>(null),touch=useRef<WebSocket|null>(null),control=useRef<WebSocket|null>(null)
+ const led=useRef<HTMLDivElement>(null)
+ const fingers=useRef(new Map<number,number>())
+ const item=status.items.find(x=>x.id===(status.active||selected))||status.items[0]
+ const on=!!status.active
+ const error=(e:any)=>notify(e.message||String(e))
+ async function refresh(){try{setStatus(await request('/api/status'))}catch{setStatus(s=>({...s,state:'Sin conexión'}))}}
+ useEffect(()=>{refresh();const id=setInterval(refresh,3500);return()=>clearInterval(id)},[])
+ useEffect(()=>{if(!message)return;const t=setTimeout(()=>notify(''),5500);return()=>clearTimeout(t)},[message])
+ useEffect(()=>{
+  if(!on)return
+  let done=false
+  const connect=(ref:typeof touch,url:string)=>{
+   if(done)return
+   const socket=ref.current=ws(url)
+   socket.onmessage=e=>notify(e.data)
+   socket.onclose=()=>{if(!done)setTimeout(()=>connect(ref,url),850)}
+  }
+  let lights:WebSocket
+  const illuminate=()=>{
+   if(done)return
+   lights=ws('/ws/illumination')
+   lights.onmessage=e=>{
+    if(done||!led.current)return
+    const [color,music,level]=JSON.parse(e.data)
+    const bar=led.current
+    bar.style.color=color||'#006cff'
+    bar.dataset.mode=music?'walkman':'theme'
+    bar.style.opacity=String(music?.36+.64*level:.68)
+    bar.style.filter='brightness('+(music?.65+level*1.6:1)+')'
+   }
+   lights.onclose=()=>{
+    if(done)return
+    led.current?.removeAttribute('style')
+    led.current?.removeAttribute('data-mode')
+    setTimeout(illuminate,850)
+   }
+  }
+  illuminate()
+  connect(touch,'/touch');connect(control,'/ws/control')
+  const s=stream.current=new Stream(video.current!,canvas.current!,(mode,fps,peak)=>report({mode,fps,peak}))
+  return()=>{done=true;lights.close();led.current?.removeAttribute("style");led.current?.removeAttribute("data-mode");touch.current?.close();control.current?.close();s.close();mute(false);report({mode:'',fps:0,peak:0})}
+ },[status.active])
+ function send(x:object){
+  if(control.current?.readyState===1)control.current.send(JSON.stringify(x))
+  else notify('Espera a que se conecte el dispositivo')
+ }
+ const key=(code:number)=>send({type:'key',code})
+ useEffect(()=>{
+  const handler=(e:KeyboardEvent)=>{
+   if(e.key==='Escape'){open('');return}
+   if(modal||!on||e.altKey||e.ctrlKey||e.metaKey||/INPUT|SELECT|BUTTON/.test((e.target as HTMLElement).tagName))return
+   const code:Record<string,number>={Home:3,Backspace:67,Enter:66,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,PageUp:24,PageDown:25,F2:26,F3:4}
+   if(code[e.key]){e.preventDefault();key(code[e.key])}
+   else if(/^[a-zA-Z0-9 .@_-]$/.test(e.key))send({type:'text',text:e.key})
+  }
+  window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler)
+ },[on,modal])
+ function pointer(e:PointerEvent<HTMLDivElement>,phase:string){
+  if(!on)return
+  e.preventDefault()
+  const map=fingers.current
+  if(phase==='down'){
+   if(map.size>=10)return
+   e.currentTarget.setPointerCapture(e.pointerId)
+   let i=0;while([...map.values()].includes(i))i++
+   map.set(e.pointerId,i)
+  }
+  if(!map.has(e.pointerId))return
+  const r=e.currentTarget.getBoundingClientRect()
+  const a=(e.clientX-r.left)/r.width,b=(e.clientY-r.top)/r.height
+  const x=Math.round(720*(angle?1-b:a)),y=Math.round(1280*(angle?a:b))
+  if(touch.current?.readyState===1)touch.current.send(JSON.stringify({slot:map.get(e.pointerId),x,y,phase}))
+  else if(phase==='down')notify('Reconectando el control táctil…')
+  if(phase==='up')map.delete(e.pointerId)
+ }
+ async function run(label:string,fn:()=>Promise<any>){
+  wait(label)
+  try{await fn();await refresh()}catch(e){error(e)}finally{wait('')}
+ }
+ function machine(cmd:string){
+  if(['restore','reset','save'].includes(cmd)&&!confirm(({restore:'¿Sustituir los discos actuales por la copia?',reset:'¿Borrar todos los datos de usuario y la tarjeta virtual?',save:'¿Guardar los discos actuales y sustituir la copia anterior?'} as Record<string,string>)[cmd]))return
+  run('Procesando…',async()=>{await request('/api/machine',{cmd,id:item.id,ram});open('');if(!['start','stop','restart'].includes(cmd))notify('Operación completada')})
+ }
+ function upload(kind:string){
+  const input=document.createElement('input')
+  input.type='file';input.accept=kind==='firmware'?'.ftf,.sin,.img':'.apk,.mp3,.ogg,.wav,.m4a,.mp4,.flac,.png,.jpg,.jpeg,.3gp'
+  input.onchange=()=>{
+   const f=input.files?.[0]
+   if(!f)return
+   run('Importando '+f.name,async()=>{
+    const r=await fetch('/api/upload?'+new URLSearchParams({kind,name:f.name.replace(/[^\w.-]/g,'_')}),{method:'POST',headers:{'X-SP':'1'},body:f})
+    if(!r.ok)throw Error(await r.text())
+    const m=await r.json();if(m.id)select(m.id)
+    notify(m.id?'Firmware importado':f.name+' transferido')
+   })
+  }
+  input.click()
+ }
+ useEffect(()=>{
+  if(modal!=='Diagnóstico'||!item)return
+  const update=()=>fetch('/api/logs?key='+item.id).then(r=>r.text()).then(log).catch(error)
+  update();const t=setInterval(update,4000);return()=>clearInterval(t)
+ },[modal,item?.id])
+ const icon=(name:string,Icon:any,click:()=>void,disabled=false,active=false)=><button type="button" className={'icon '+(active?'active':'')} aria-label={name} title={name} onClick={click} disabled={disabled}><Icon size={19}/></button>
+ const row=(Icon:any,title:string,click:()=>void,disabled=false)=><button className="row" onClick={click} disabled={disabled}><Icon size={18}/>{title}<ChevronRight size={16}/></button>
+ function audio(){stream.current?.sound(!sound).catch(()=>{stream.current?.sound(false);mute(false);notify('No se pudo iniciar el audio. Usa localhost o HTTPS y un navegador compatible con AudioWorklet.')});mute(!sound)}
+ return <>
+ <header><div className="brand">XPERIA <span>SP</span></div><i/> <span className="subtitle">Emulador</span>
+ <div className={'status '+(on?'on':'')}><b/>{status.state}</div>
+ <button className="console" onClick={()=>open('Diagnóstico')}><Terminal size={17}/><span>Consola</span></button></header>
+ <main>
+ <section className={'stage '+(angle?'land':'')} ref={stage}>
+ <Waves/>
+ <div className="toptools"><span><Activity size={15}/>{stats.fps} FPS</span>{icon('Girar dispositivo',RotateCcw,()=>{turn(!angle);if(on)send({type:'tilt',on:!angle})})}{icon('Pantalla completa',Maximize,()=>{if(document.fullscreenElement)document.exitFullscreen();else stage.current?.requestFullscreen().catch(error)})}</div>
+ <div className="space">
+ <div className={'phone '+color}>
+ <div className="glass"><div className="ear"/><div className="lens"/><div className="sony">SONY</div>
+ <div className="screen" onContextMenu={e=>e.preventDefault()} onPointerDown={e=>pointer(e,'down')} onPointerMove={e=>pointer(e,'move')} onPointerUp={e=>pointer(e,'up')} onPointerCancel={e=>pointer(e,'up')} onLostPointerCapture={e=>pointer(e,'up')}>
+ <canvas width="450" height="800" ref={canvas}/><video muted playsInline autoPlay ref={video}/>
+ </div><div className="mic"/></div><div className={'led '+(on?'lit':'')} ref={led}/>
+ {[[24,'Subir volumen'],[25,'Bajar volumen'],[26,'Activar o suspender'],[27,'Cámara']].map(([n,title])=><button key={n} className={'physical k'+n} aria-label={String(title)} title={String(title)} onClick={()=>key(+n)} disabled={!on}/>)}
+ </div></div>
+ <div className="dock">{icon('Atrás',ArrowLeft,()=>key(4),!on)}{icon('Inicio',House,()=>key(3),!on)}{icon('Aplicaciones recientes',PanelsTopLeft,()=>key(187),!on)}<i/>{icon('Bajar volumen',Volume1,()=>key(25),!on)}{icon('Subir volumen',Volume2,()=>key(24),!on)}{icon('Capturar pantalla',Camera,()=>{const a=document.createElement('a');a.href='/api/frame';a.download='Xperia-'+Date.now()+'.jpg';a.click()},!on)}</div>
+ </section>
+ <aside>
+ <div className="heading"><Smartphone size={20}/><h1>Dispositivo</h1></div>
+ <div className="device"><div><strong>Sony Xperia SP</strong><small>{item?.model||'Sin firmware'}</small></div>
+ <div className="swatches">{colors.map(c=><button className={c+' '+(color===c?'chosen':'')} aria-label={c} title={c} key={c} onClick={()=>{localStorage.color=c;paint(c)}}/>)}</div></div>
+ <div className="actions"><button className={'primary '+(on?'stop':'')} disabled={!!busy||!item?.compatible||!status.engine} onClick={()=>machine(on?'stop':'start')}><Power size={17}/>{on?'Apagar':'Encender'}</button>
+ <button disabled={!on||!!busy} onClick={()=>machine('restart')}><RotateCw size={16}/>Reiniciar</button></div>
+ <hr/><h2>Firmware</h2>
+ <div className="picker"><div><b>{item?'Android '+(item.android||'sin identificar'):'Selecciona una imagen'}</b><small>{item?.build||item?.name||'FTF, SIN o IMG'}</small></div><ChevronDown size={17}/>
+ <select aria-label="Firmware" disabled={on||!status.items.length} value={item?.id||''} onChange={e=>select(e.target.value)}>{status.items.map(m=><option key={m.id} value={m.id}>{m.model} · {m.android} · {m.build||m.name} · {m.region} · {m.id.slice(0,5)}</option>)}</select></div>
+ {item&&<div className="region"><span>{item.region?.replaceAll('_',' ')||'Región desconocida'}</span><button onClick={()=>open('Detalles del firmware')}>Detalles</button></div>}
+ {!status.engine&&status.state!=='Conectando'&&<small>Falta el SDK Goldfish AMD64. Consulta README.md.</small>}
+ {item&&!item.compatible&&<small>Sin perfil de arranque compatible.</small>}
+ <button className="import" disabled={!!busy} onClick={()=>upload('firmware')}><Upload size={16}/>Importar firmware</button>
+ <hr/><h2>Controles</h2>
+ <button disabled={!on} className="row" onClick={audio}>{sound?<Volume2 size={18}/>:<VolumeX size={18}/>}Audio <span className="meter" title={'Pico recibido '+stats.peak.toFixed(5)}>{sound&&stats.peak>0?'Recibiendo':''}</span><span className={'switch '+(sound?'checked':'')}/></button>
+ {row(FolderUp,'Transferir archivos o APK',()=>upload('media'),!on||!!busy)}
+ {row(Keyboard,'Teclado y texto',()=>open('Teclado y texto'),!on)}
+ {row(Settings2,'Hardware y almacenamiento',()=>open('Hardware y almacenamiento'),!item)}
+ <footer><Cpu size={15}/> ARMv7 · Goldfish <span>{stats.mode||'Sin sesión'}</span></footer>
+ </aside>
+ </main>
+ {modal&&<div className="shade" onClick={()=>open('')}><section className="dialog" role="dialog" aria-label={modal} onClick={e=>e.stopPropagation()}><div className="heading"><h1>{modal}</h1>{icon('Cerrar',X,()=>open(''))}</div>
+ {modal==='Diagnóstico'&&<><p>{stats.mode} · {stats.fps} FPS · {status.packets} paquetes PCM</p><p>Pico de audio recibido · {stats.peak.toFixed(5)}</p>{sound&&<p>Búfer · {stream.current?.bufferMs} ms · Cortes · {stream.current?.gaps} · Ritmo · {Math.round((stream.current?.speed??1)*100)} %</p>}<pre>{logs||'Sin registros'}</pre></>}
+ {modal==='Detalles del firmware'&&<><p>{item.name}</p><p>{item.model} · {item.region} · {item.build}</p><p>SHA-256</p><code>{item.sha256}</code><p>Bloques SIN verificados</p>{Object.entries(item.blocks).map(([k,v])=><div className="row" key={k}><Check size={16}/>{k} · {v}</div>)}<p>El arranque usa una copia adaptada a Goldfish. El original se conserva intacto.</p></>}
+ {modal==='Teclado y texto'&&<><p>F2 activa la pantalla. F3 vuelve atrás. Inicio abre Xperia Home. Re Pág y Av Pág ajustan el volumen.</p><form onSubmit={e=>{e.preventDefault();send({type:'text',text:String(new FormData(e.currentTarget).get('text'))});open('')}}><input name="text" required maxLength={160} placeholder="Pega o escribe texto básico" autoFocus/><button className="primary">Enviar a Android</button></form></>}
+ {modal==='Hardware y almacenamiento'&&<>
+ <p>Pantalla de 720 × 1280 · OpenGL ES · Mesa por software</p>
+ <label>RAM al arrancar<select disabled={on} value={ram} onChange={e=>memory(+e.target.value)}>{[512,768,1024].map(n=><option key={n} value={n}>{n} MB</option>)}</select></label>
+ <label>Fijar batería al {level} %<input type="range" disabled={!on} value={level} onChange={e=>setLevel(+e.target.value)}/><button disabled={!on} onClick={()=>send({type:'battery',level})}>Aplicar</button></label>
+ <div className="actions">{[true,false].map(v=><button key={String(v)} disabled={!on} onClick={()=>send({type:'charge',on:v})}>{v?'Conectar carga':'Desconectar'}</button>)}</div>
+ <p>Apaga el Xperia para gestionar las copias de datos y tarjeta SD.</p>
+ {row(Save,'Guardar copia',()=>machine('save'),on||!!busy)}
+ {row(ArchiveRestore,'Restaurar copia',()=>machine('restore'),on||!item.saved||!!busy)}
+ {row(Trash2,'Restablecer de fábrica',()=>machine('reset'),on||!!busy)}
+ </>}
+ </section></div>}
+ {(busy||message)&&<div className="toast" role="status">{busy||message}</div>}
+ </>
+}
+createRoot(document.getElementById('root')!).render(<App/>)

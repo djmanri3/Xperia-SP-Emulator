@@ -1,0 +1,157 @@
+# Sony Xperia SP Web Emulator
+
+Run Sony's Android system and applications on a local Linux server and control the phone from a browser. The browser displays frames from an ARM emulator. The tested firmware is **Xperia SP C5303, Android 4.1.2, build 12.0.A.1.257, Customized NCB**.
+
+Bring your own firmware. The local Docker image includes the Android SDK. Sony firmware and user data stay on the host.
+
+## Requirements
+
+- A Linux x86-64 host with Docker Engine, Docker Compose v2 with `--wait` support and permission to run Docker. The kernel must support Docker bridge networking and nftables in container network namespaces.
+- For one session, plan for 4 CPU cores, 8 GB of host RAM and at least 20 GB of free disk space for the SDK, Docker images, firmware import and virtual disks. Allow extra space for additional installations and backups.
+- Docker downloads and verifies the SDK and builds the frontend and ARM libraries. The client only needs a modern browser.
+- Internet access for the initial build and SDK download. Review the [Android SDK license](https://developer.android.com/studio/terms) before building the local image.
+
+## Deploy from GitHub Container Registry
+
+This option uses one Linux AMD64 image for every service. You only need [docker-compose.yml.example](docker-compose.yml.example) on the deployment host. No source checkout or local build is required.
+
+**For maintainers:** In GitHub Actions, select **Docker → Run workflow**, select the release branch and enable **Publish the Linux AMD64 image to GHCR**. After the checks pass, the workflow publishes `ghcr.io/owner/repository:latest` and a tag with the full commit SHA. Use lowercase names. Push and pull request checks alone do not publish images.
+
+**For deployment:** After reviewing and accepting the Android SDK terms, save the example in a new directory as `docker-compose.yml`. If the package is private, sign in with `docker login ghcr.io` using credentials with package read access. Replace `owner/repository` below with the actual GitHub repository path.
+
+```bash
+mkdir -p data config microSD
+export XPERIA_IMAGE=ghcr.io/owner/repository:latest
+docker compose up --wait
+```
+
+Open [the emulator](http://127.0.0.1:8180/). To keep the image selection across shell sessions, add `XPERIA_IMAGE=ghcr.io/owner/repository:latest` to `.env`. You can replace `latest` with a full commit SHA to pin a release.
+
+The registry image includes the SDK installer. On first start, the `sdk` service downloads and verifies the SDK from Google, even if Android is configured for offline use. It exits successfully when ready. The engine mounts the cached SDK volume read-only. Running `docker compose down -v` removes this cache. The phone's files remain in `./data`, which must be writable by UID 1000.
+
+To update a registry deployment, power off Android, back up `data/`, then run `docker compose pull && docker compose up --wait`. Skip the local build steps below.
+
+## Quick start from source
+
+After reviewing and accepting the Android SDK terms, run this command from the project root. No `.env` file is required.
+
+```bash
+docker compose up --build --wait
+```
+
+Open [the emulator](http://127.0.0.1:8180/). Compose builds the images, starts the services in the background and waits for the web API to reach the engine. Android stays off until you select an installation and click **Encender**.
+
+During the build, Docker runs `scripts/setup-sdk.sh` in a separate stage. It downloads Google's Linux SDK Tools 25.2.5 and ARMv7 API 16 system image r06, checks both SHA-256 digests and packages the SDK at `/sdk`. Docker can reuse this stage when you rebuild the app. Keep the resulting image local.
+
+**Upgrading from a host SDK install?** Power off Android before rebuilding. Compose no longer mounts `./sdk`. The first build downloads a fresh copy and leaves your existing SDK and `data/` untouched.
+
+The engine runs as UID/GID 1000 and needs write access to `data/`. If your host UID differs, grant access before starting Compose, for example with `sudo setfacl -m u:1000:rwx data` on Linux with ACL support. For rootless Docker, check the container UID mapping first.
+
+| Task | Command |
+| --- | --- |
+| Start again without rebuilding | `docker compose up --wait` |
+| Check service health | `docker compose ps` |
+| Inspect startup failures | `docker compose logs --tail=80` |
+| Stop after powering off Android | `docker compose down` |
+
+## Optional configuration
+
+Set any of these variables in `.env` next to `docker-compose.yml`. To apply changes, power off Android and run `docker compose down && docker compose up --wait`.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `XPERIA_CPUS` | `4` | Limits the engine's CPU quota. Lower it on hosts with fewer cores. |
+| `XPERIA_OFFLINE` | `false` | Set to `true` to block Internet access and disable DLNA. |
+| `XPERIA_SDCARD_DIR` | Unset | Set to a host directory such as `./microSD` to expose its files to Android in place of the virtual SD card. |
+| `XPERIA_SDCARD_READ_ONLY` | `false` | Set to `true` to prevent Android apps from changing files in the shared directory. |
+
+Share only a dedicated folder. By default, apps with storage access can modify or delete files there. The folder is separate from the virtual disk and must be backed up separately.
+
+## First boot and controls
+
+1. Select an existing installation or import your own FTF, `system.sin` or uncompressed ext4 `system.img` using the browser. The local `Firmware/` directory is optional. Files there are not imported automatically. The upload limit is 4 GiB per file. The SIN reader supports the v2 block format implemented in `backend/firmware.py`. Block hashes check integrity and do not authenticate the publisher.
+2. Select the installation and click **Encender**. The first boot prepares an adapted system copy and Android's cache. Allow several minutes. Drag the lock screen up or down with the mouse or a finger. Use the physical power button to wake the display.
+3. Enable sound in the browser so it can play audio. Try the volume buttons. The Android audio adapter sends stereo PCM to the browser. The SDK's `-no-audio` flag disables playback on the server.
+4. Once Android has started, upload compatible APKs or MP3, WAV, OGG, FLAC, MP4, JPG, JPEG, PNG, M4A and 3GP files. Use up to 140 ASCII letters, digits, dots, hyphens or underscores per filename. APKs are installed with ADB. Media files are copied to the virtual SD card and sent to Android's media scanner.
+
+## Virtual Wi-Fi and Docker bridge
+
+Android connects to **Xperia-Bridge** at boot. Open **Settings → Wi-Fi** to see it. Android's Wi-Fi service manages the virtual station and obtains its address through DHCP. Apps see Wi-Fi even when the host uses Ethernet. The host's default route determines the physical connection. No wireless adapter, router password or host interface name is required. The station advertises one virtual SSID with simulated signal strength and link speed.
+
+[View the Wi-Fi settings on the tested Xperia SP](docs/xperia-wifi.jpg)
+
+Traffic flows through Goldfish's virtual Ethernet interface, emulator NAT, the network namespace shared by `engine` and `uplink`, and the Docker bridge. The phone typically gets `10.0.2.15/24`, gateway `10.0.2.2` and DNS `10.0.2.3`. It does not get a separate lease from your LAN router. See [Docker bridge networking](https://docs.docker.com/engine/network/drivers/bridge/) and [Android emulator networking](https://developer.android.com/studio/run/emulator-networking).
+
+- The `uplink` service installs nftables rules inside its own namespace before the engine starts, then drops its capabilities. Never run `backend/network.sh` directly on the host.
+- The policy permits public IPv4 web traffic on TCP 80/443 and DNS on UDP 53 to 1.1.1.1 and 8.8.8.8. It blocks private LAN ranges. Apps that need other protocols or networks that block these resolvers may have connectivity issues.
+- The web interface binds to `127.0.0.1:8180`. Keep ADB and the emulator console private. Android 4.1.2 is obsolete. Avoid sensitive data, personal accounts and untrusted APKs.
+- To disable Internet access, power off the phone, run `docker compose down`, then run `XPERIA_OFFLINE=true docker compose up --wait`. To persist this setting, put `XPERIA_OFFLINE=true` in a local `.env` file. Wi-Fi can remain associated without Internet access. To reconnect, remove the setting and run `docker compose down && docker compose up --wait`.
+
+## Optional DLNA discovery for WALKMAN
+
+The emulator and Docker each use NAT. SSDP multicast from Android cannot reach the physical LAN directly. To opt in on a trusted network, power off the phone in the web interface, then run these commands on the **Linux host** with Python 3 and iproute2 installed.
+
+```bash
+python3 scripts/discover-dlna.py
+docker compose down
+docker compose up --wait
+```
+
+The script uses the host's multicast route to search for UPnP MediaServer and MediaRenderer devices. It accepts IPv4 responses from the local private subnet and checks that each HTTP description belongs to its sender and describes a media device. It saves up to 16 endpoints in the untracked file `config/dlna.conf`. Review the list before starting Compose. If the search finds nothing, it leaves the previous list in place.
+
+Power on Android, wait for `DLNA relay ready` in `docker compose logs engine`, then open **WALKMAN → My music**. Allow a few seconds for the device tiles to appear. To check Sony's device list without playing media, run
+
+```bash
+docker compose exec -T engine adb shell content query --uri content://com.sonymobile.dlna.provider.cds/devices
+```
+
+The relay answers Android's SSDP searches from the saved list. It uses temporary guest addresses and routing rules, plus a small ARM process in `/data/local/tmp`. DLNA setup leaves the firmware and boot images untouched. No host listener or inbound LAN port is required. Each approved TCP address and port becomes reachable by **all guest apps**, including other services on that same port. Other private destinations stay blocked. Additional streaming ports, incoming event callbacks and casting to renderers may require further support.
+
+Repeat the scan and recreate the containers when devices or DHCP leases change. To revoke access, power off Android, move `config/dlna.conf` outside the config directory and run `docker compose down && docker compose up --wait`. Offline mode also disables the relay and its firewall exceptions.
+
+## Verify the installation
+
+Once Android finishes booting, run `sh scripts/check-wifi.sh`. This checks boot completion, association, DHCP, the active network and an HTTP request to example.com from Android. It requires online mode. To inspect each step separately, run
+
+```bash
+docker compose exec -T engine adb devices
+docker compose exec -T engine adb shell getprop sys.boot_completed
+docker compose exec -T engine adb shell dumpsys wifi | head -n 10
+docker compose exec -T engine adb shell dumpsys connectivity | grep 'Active network'
+docker compose exec -T engine adb shell curl -IsS --max-time 10 http://example.com/
+```
+
+Expect `1`, `ConnectedState`, `SSID: Xperia-Bridge`, a DHCP address, `Active network: WIFI` and an HTTP response. A successful HTTP check confirms DNS and web access. Older TLS libraries, certificates and browser engines can still prevent access to modern websites and discontinued services.
+
+If ADB is offline during startup, wait for Android to finish booting. If it stays offline, wake the screen, check the web diagnostics and inspect the latest `boot.log`. If you disabled Wi-Fi inside Android, turn it on again from Settings. For an unhealthy uplink, check nftables support and the service logs.
+
+```bash
+docker compose logs --tail=80 engine web uplink
+docker compose exec -T engine adb reconnect
+```
+
+## Audio diagnostics
+
+Enable **Audio** in a browser with AudioWorklet support on localhost or HTTPS. The web service fans out stereo PCM to each listening tab. A 220 ms buffer and pitch-preserving time stretching (WSOLA) compensate for irregular packet delivery and a slow guest clock. Playback can be slower than the original tempo when Android runs below real time. Open **Consola** to check buffer duration, underruns since activation and playback speed. An underrun counter of zero measures buffer continuity, not sound quality.
+
+The engine defaults to a four-CPU quota. Set `XPERIA_CPUS` in `.env` before recreating the containers to change it. Run `node tests/pcm.cjs` to test the audio timing logic with silent blocks.
+
+## Persistence, backups and updates
+
+Each installation has its own `data/<id>/` directory with the original upload, SHA-256 metadata, extracted partitions, adapted `bridge-system.img`, boot ramdisk `gold.img`, persistent `user.img` and `sd.img`, and the latest `boot.log`. Power off Android from the web interface before making a backup or updating. Save and restore operate on both disks with Android stopped. There is one save slot per installation. Restoring overwrites current data. Factory reset removes both active disks.
+
+```bash
+docker compose down
+# Back up data/ to a safe location before updating the project.
+docker compose up --build --wait
+```
+
+After changes to the native adapters or ramdisk, move only `bridge-system.img` out of the stopped installation's directory to regenerate it on next boot. Keep `system.img` and both user disks. The SDK stays in the image. The `data/` bind mount survives `docker compose down` and image rebuilds.
+
+## Architecture and limitations
+
+- **Web** serves React, TypeScript and Vite through FastAPI and communicates with the engine over Unix sockets. If WebRTC cannot connect, video falls back to JPEG frames over WebSocket. Audio always uses a dedicated WebSocket and Web Audio. Touch gestures go through the emulator console.
+- **Engine** runs the ARMv7 Goldfish emulator, Xvfb and ADB. `backend/adapt.py` uses debugfs on a copy of Sony's system partition. It adapts the SDK ramdisk, framework loading, graphics, audio and networking. The profile uses an emulated Cortex-A8, 512–1024 MiB RAM, a 720 × 1280 display and a 512 MiB SD card. OpenGL ES translation can run on Mesa software rendering. Performance depends on host CPU speed.
+- **Native adapters** in `native/` handle graphics buffers, stereo PCM and the station protocol expected by [Android API 16 WifiNative](https://android.googlesource.com/platform/frameworks/base/+/android-4.1.2_r1/wifi/java/android/net/wifi/WifiNative.java). Deep kernel suspend is disabled to keep the SD card and ADB available while the screen is off.
+- **Compatibility** covers one running session at a time. Xperia Home, WALKMAN, Album and Movies opened on the tested C5303. C5302 and C5306 on 4.1.2 use the same experimental profile. Android 4.3 needs a separate boot profile. The original Adreno 320, camera, cellular modem, device-specific sensors and full 8 GB storage are not reproduced. The light bar follows the seven stock Sony themes. During active WALKMAN illumination it pulses with PCM levels and samples the cover tint from the portrait Now Playing screen. It retains the last tint for that audio session in the background and otherwise falls back to the theme. Some widgets, codecs and apps may fail.
+- **Development** uses Python 3.11+ for `python3 -m unittest discover tests` and Node 22 for `npm ci && npm run build`. GitHub Actions tests the `registry` target without the SDK on AMD64 and ARM64. The source deployment builds the final `local` target with the SDK. Booting Android requires the Linux AMD64 SDK executable.

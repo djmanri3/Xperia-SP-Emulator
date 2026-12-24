@@ -1,0 +1,88 @@
+name: xperia-sp
+
+x-defaults: &defaults
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  restart: unless-stopped
+
+x-app: &app
+  <<: *defaults
+  image: xperia-sp:local
+  user: "1000:1000"
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=512m
+  pids_limit: 150
+
+services:
+  uplink:
+    <<: *defaults
+    build:
+      context: .
+      dockerfile: Dockerfile.network
+    networks: [xperia]
+    volumes: ["./config:/config:ro"]
+    environment:
+      XPERIA_OFFLINE: "${XPERIA_OFFLINE:-false}"
+    cap_add: [NET_ADMIN, SETPCAP]
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=2m"]
+    pids_limit: 16
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 2s
+      timeout: 1s
+      retries: 10
+
+  engine:
+    <<: *app
+    build: .
+    network_mode: service:uplink
+    environment:
+      XPERIA_SDCARD: "${XPERIA_SDCARD_DIR:+enabled}"
+      XPERIA_OFFLINE: "${XPERIA_OFFLINE:-false}"
+    depends_on:
+      uplink:
+        condition: service_healthy
+    stop_grace_period: 25s
+    mem_limit: 2800m
+    cpus: ${XPERIA_CPUS:-4}
+    volumes:
+      - ./config:/config:ro
+      - type: bind
+        source: "${XPERIA_SDCARD_DIR:-./microSD}"
+        target: /microsd
+        read_only: ${XPERIA_SDCARD_READ_ONLY:-false}
+      - ./data:/data
+      - ipc:/ipc
+    command: sh start-engine.sh
+
+  web:
+    <<: *app
+    depends_on: [engine]
+    pull_policy: never
+    ports: ["127.0.0.1:8180:8080"]
+    volumes: ["ipc:/ipc:ro"]
+    mem_limit: 768m
+    cpus: 2
+    command: >-
+      python3 -m uvicorn web:app --host 0.0.0.0 --port 8080
+      --no-access-log --ws-max-size 4096
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/status', timeout=3).close()"
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  ipc:
+
+networks:
+  xperia:
+    driver: bridge
+    internal: ${XPERIA_OFFLINE:-false}

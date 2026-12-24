@@ -1,0 +1,111 @@
+export const ws=(path:string)=>new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+path)
+export async function request(url:string,body?:any){
+ const r=await fetch(url,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-SP':'1'},body:JSON.stringify(body)})
+ if(!r.ok)throw Error((await r.text()).slice(0,200))
+ return r.json()
+}
+export class Stream {
+ pc?:RTCPeerConnection
+ frame?:WebSocket
+ pcm?:WebSocket
+ audio?:AudioContext
+ bufferMs=0
+ gaps=0
+ speed=1
+ count=0
+ peak=0
+ timer=0
+ timeout=0
+ stopped=false
+ enabled=false
+ constructor(public video:HTMLVideoElement,public canvas:HTMLCanvasElement,public report:(mode:string,fps:number,peak:number)=>void){
+   this.timer=window.setInterval(()=>{
+    this.report(this.frame?'WebSocket':this.pc?.connectionState==='connected'?'WebRTC':'Conectando',this.count,this.peak)
+    this.count=this.peak=0
+   },1000)
+   this.rtc().catch(()=>this.fallback())
+ }
+ async rtc(){
+   const pc=this.pc=new RTCPeerConnection({iceServers:[],bundlePolicy:'max-bundle'})
+   const media=new MediaStream()
+   this.video.srcObject=media
+   this.video.muted=true
+   pc.ontrack=ev=>{
+    media.addTrack(ev.track)
+    this.video.play().catch(()=>{})
+   }
+   pc.addTransceiver('video',{direction:'recvonly'})
+   pc.onconnectionstatechange=()=>{if(['failed','disconnected'].includes(pc.connectionState))this.fallback()}
+   await pc.setLocalDescription(await pc.createOffer())
+   if(pc.iceGatheringState!=='complete')await new Promise<void>(ok=>{
+     pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete')ok()}
+     setTimeout(ok,800)
+   })
+   if(this.stopped)return
+   const reply=await request('/rtc',pc.localDescription)
+   await pc.setRemoteDescription(reply)
+   this.timeout=window.setTimeout(()=>this.fallback(),5000)
+   const frame=()=>{
+     if(this.stopped||this.frame)return
+     clearTimeout(this.timeout)
+     this.count++
+     this.video.style.visibility='visible'
+     this.video.requestVideoFrameCallback(frame)
+   }
+   this.video.requestVideoFrameCallback(frame)
+ }
+ fallback(){
+   if(this.stopped||this.frame)return
+   clearTimeout(this.timeout)
+   this.pc?.close()
+   this.video.style.visibility='hidden'
+   this.video.srcObject=null
+   const sock=this.frame=ws('/ws/frame')
+   sock.onopen=()=>sock.send('next')
+   sock.onmessage=async e=>{
+     if(e.data.size){
+      const img=await createImageBitmap(e.data)
+      this.canvas.getContext('2d')!.drawImage(img,0,0,450,800)
+      img.close()
+      this.count++
+     }
+     if(sock.readyState===1)sock.send('next')
+   }
+   sock.onclose=()=>{if(!this.stopped)setTimeout(()=>{this.frame=undefined;this.fallback()},1100)}
+ }
+ async sound(on:boolean){
+   this.enabled=on
+   this.pcm?.close()
+   this.pcm=undefined
+   this.audio?.close()
+   this.audio=undefined
+   this.bufferMs=this.gaps=0
+   if(!on)return
+   const audio=this.audio=new AudioContext({sampleRate:44100,latencyHint:'playback'})
+   await audio.resume()
+   await audio.audioWorklet.addModule(new URL('./pcm-worklet.js',import.meta.url))
+   if(this.audio!==audio || this.stopped)return
+   const player=new AudioWorkletNode(audio,'xperia-pcm',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]})
+   player.connect(audio.destination)
+   player.port.onmessage=({data})=>{
+     this.peak=Math.max(this.peak,data.peak)
+     this.bufferMs=data.ms
+     this.gaps=data.gaps
+     this.speed=data.speed
+   }
+   const connect=()=>{
+     if(this.audio!==audio || this.stopped)return
+     const socket=this.pcm=ws('/ws/audio')
+     socket.binaryType='arraybuffer'
+     socket.onmessage=e=>player.port.postMessage(e.data,[e.data])
+     socket.onclose=()=>{if(this.pcm===socket)setTimeout(connect,500)}
+   }
+   connect()
+ }
+ close(){
+   this.stopped=true;clearInterval(this.timer);clearTimeout(this.timeout)
+   this.sound(false);this.pc?.close();this.frame?.close()
+   this.video.style.visibility='hidden';this.video.srcObject=null
+   this.canvas.getContext('2d')!.clearRect(0,0,450,800)
+ }
+}

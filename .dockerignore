@@ -1,0 +1,14 @@
+*
+!backend
+!dist
+!package*.json
+!src
+!index.html
+!tsconfig.json
+!native
+backend/*.so
+backend/__pycache__
+backend/sp-display
+backend/sp-ssdp
+backend/sp-sdcard
+!scripts/setup-sdk.sh

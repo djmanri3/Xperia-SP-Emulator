@@ -1,0 +1,4 @@
+FROM debian:trixie
+RUN apt-get update && apt-get install -y --no-install-recommends nftables util-linux && rm -rf /var/lib/apt/lists/*
+COPY backend/network.sh /network.sh
+CMD ["sh","/network.sh"]
