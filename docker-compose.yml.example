@@ -58,6 +58,7 @@ services:
     cpus: ${XPERIA_CPUS:-4}
     volumes:
       - ./config:/config:ro
+      - ./Firmware:/firmware:ro
       - type: bind
         source: "${XPERIA_SDCARD_DIR:-./microSD}"
         target: /microsd
