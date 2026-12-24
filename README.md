@@ -24,7 +24,7 @@ export XPERIA_IMAGE=ghcr.io/owner/repository:latest
 docker compose up --wait
 ```
 
-Open [the emulator](http://127.0.0.1:8180/). To keep the image selection across shell sessions, add `XPERIA_IMAGE=ghcr.io/owner/repository:latest` to `.env`. You can replace `latest` with a full commit SHA to pin a release.
+Open [the emulator](http://127.0.0.1:8180/) from the host, or `http://<host-ip>:8180/` from other devices on the LAN. To keep the image selection across shell sessions, add `XPERIA_IMAGE=ghcr.io/owner/repository:latest` to `.env`. You can replace `latest` with a full commit SHA to pin a release.
 
 The `init` service is a one-shot container that creates `data/`, `config/`, `Firmware/` and the shared microSD directory on the host, then chowns `data/` and the microSD directory to UID/GID 1000. This step is required because Docker creates missing bind-mount host directories as root, while the engine runs unprivileged as UID 1000. Without it, firmware uploads fail inside the engine with `[Errno 13] Permission denied`. If you reuse a directory tree that Docker previously created as root, `init` repairs the ownership on the next `docker compose up --wait`.
 
@@ -65,6 +65,7 @@ Set any of these variables in `.env` next to `docker-compose.yml`. To apply chan
 | `XPERIA_OFFLINE` | `false` | Set to `true` to block Internet access and disable DLNA. |
 | `XPERIA_SDCARD_DIR` | Unset | Set to a host directory such as `./microSD` to expose its files to Android in place of the virtual SD card. |
 | `XPERIA_SDCARD_READ_ONLY` | `false` | Set to `true` to prevent Android apps from changing files in the shared directory. |
+| `XPERIA_WEB_BIND` | `0.0.0.0` | Address the web UI binds to on the host. The default exposes port 8180 to the whole network without authentication; set it to `127.0.0.1` for local-only access. |
 
 Share only a dedicated folder. By default, apps with storage access can modify or delete files there. The folder is separate from the virtual disk and must be backed up separately.
 
@@ -85,7 +86,7 @@ Traffic flows through Goldfish's virtual Ethernet interface, emulator NAT, the n
 
 - The `uplink` service installs nftables rules inside its own namespace before the engine starts, then drops its capabilities. Never run `backend/network.sh` directly on the host.
 - The policy permits public IPv4 web traffic on TCP 80/443 and DNS on UDP 53 to 1.1.1.1 and 8.8.8.8. It blocks private LAN ranges. Apps that need other protocols or networks that block these resolvers may have connectivity issues.
-- The web interface binds to `127.0.0.1:8180`. Keep ADB and the emulator console private. Android 4.1.2 is obsolete. Avoid sensitive data, personal accounts and untrusted APKs.
+- By default the registry deployment binds the web interface to all host interfaces on port 8180, without authentication: anyone reachable on the network can control the phone and upload files. Only do this on a trusted LAN, or set `XPERIA_WEB_BIND=127.0.0.1` in `.env` to restrict access to the host. Keep ADB and the emulator console private. Android 4.1.2 is obsolete. Avoid sensitive data, personal accounts and untrusted APKs.
 - To disable Internet access, power off the phone, run `docker compose down`, then run `XPERIA_OFFLINE=true docker compose up --wait`. To persist this setting, put `XPERIA_OFFLINE=true` in a local `.env` file. Wi-Fi can remain associated without Internet access. To reconnect, remove the setting and run `docker compose down && docker compose up --wait`.
 
 ## Optional DLNA discovery for WALKMAN
