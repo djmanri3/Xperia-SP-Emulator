@@ -18,6 +18,23 @@ x-app: &app
   pids_limit: 150
 
 services:
+  # One-shot. Creates the host bind directories Docker auto-creates as root
+  # and hands data/ and the shared microSD directory to the unprivileged
+  # engine (UID 1000), which cannot write to root-owned folders.
+  init:
+    <<: *defaults
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN]
+    command: sh -c "mkdir -p /data /config /firmware /microsd && chown -R 1000:1000 /data /microsd"
+    volumes:
+      - ./data:/data
+      - ./config:/config
+      - ./Firmware:/firmware
+      - type: bind
+        source: "${XPERIA_SDCARD_DIR:-./microSD}"
+        target: /microsd
+
   sdk:
     <<: *defaults
     restart: "no"
@@ -49,6 +66,8 @@ services:
       XPERIA_SDCARD: "${XPERIA_SDCARD_DIR:+enabled}"
       XPERIA_OFFLINE: "${XPERIA_OFFLINE:-false}"
     depends_on:
+      init:
+        condition: service_completed_successfully
       sdk:
         condition: service_completed_successfully
       uplink:

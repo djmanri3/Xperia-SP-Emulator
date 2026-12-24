@@ -20,12 +20,13 @@ This option uses one Linux AMD64 image for every service. You only need [docker-
 **For deployment:** After reviewing and accepting the Android SDK terms, save the example in a new directory as `docker-compose.yml`. If the package is private, sign in with `docker login ghcr.io` using credentials with package read access. Replace `owner/repository` below with the actual GitHub repository path.
 
 ```bash
-mkdir -p data config microSD
 export XPERIA_IMAGE=ghcr.io/owner/repository:latest
 docker compose up --wait
 ```
 
 Open [the emulator](http://127.0.0.1:8180/). To keep the image selection across shell sessions, add `XPERIA_IMAGE=ghcr.io/owner/repository:latest` to `.env`. You can replace `latest` with a full commit SHA to pin a release.
+
+The `init` service is a one-shot container that creates `data/`, `config/`, `Firmware/` and the shared microSD directory on the host, then chowns `data/` and the microSD directory to UID/GID 1000. This step is required because Docker creates missing bind-mount host directories as root, while the engine runs unprivileged as UID 1000. Without it, firmware uploads fail inside the engine with `[Errno 13] Permission denied`. If you reuse a directory tree that Docker previously created as root, `init` repairs the ownership on the next `docker compose up --wait`.
 
 The registry image includes the SDK installer. On first start, the `sdk` service downloads and verifies the SDK from Google, even if Android is configured for offline use. It exits successfully when ready. The engine mounts the cached SDK volume read-only. Running `docker compose down -v` removes this cache. The phone's files remain in `./data`, which must be writable by UID 1000.
 
@@ -45,7 +46,7 @@ During the build, Docker runs `scripts/setup-sdk.sh` in a separate stage. It dow
 
 **Upgrading from a host SDK install?** Power off Android before rebuilding. Compose no longer mounts `./sdk`. The first build downloads a fresh copy and leaves your existing SDK and `data/` untouched.
 
-The engine runs as UID/GID 1000 and needs write access to `data/`. If your host UID differs, grant access before starting Compose, for example with `sudo setfacl -m u:1000:rwx data` on Linux with ACL support. For rootless Docker, check the container UID mapping first.
+The engine runs as UID/GID 1000 and needs write access to `data/`. If `data/` was created by Docker as root, firmware uploads fail with `[Errno 13] Permission denied`; fix it with `sudo chown -R 1000:1000 data`. If your host UID differs, grant access before starting Compose, for example with `sudo setfacl -m u:1000:rwx data` on Linux with ACL support. For rootless Docker, check the container UID mapping first.
 
 | Task | Command |
 | --- | --- |
@@ -69,7 +70,7 @@ Share only a dedicated folder. By default, apps with storage access can modify o
 
 ## First boot and controls
 
-1. Select an existing installation or import your own FTF, `system.sin` or uncompressed ext4 `system.img` using the browser. The local `Firmware/` directory is optional. Files there are not imported automatically. The upload limit is 4 GiB per file. The SIN reader supports the v2 block format implemented in `backend/firmware.py`. Block hashes check integrity and do not authenticate the publisher.
+1. Select an existing installation or import your own FTF, `system.sin` or uncompressed ext4 `system.img` using the browser. The local `Firmware/` directory is optional and, in the registry deployment, is mounted read-only at `/firmware` inside the engine. Files there are not imported automatically. The upload limit is 4 GiB per file. The SIN reader supports the v2 block format implemented in `backend/firmware.py`. Block hashes check integrity and do not authenticate the publisher.
 2. Select the installation and click **Encender**. The first boot prepares an adapted system copy and Android's cache. Allow several minutes. Drag the lock screen up or down with the mouse or a finger. Use the physical power button to wake the display.
 3. Enable sound in the browser so it can play audio. Try the volume buttons. The Android audio adapter sends stereo PCM to the browser. The SDK's `-no-audio` flag disables playback on the server.
 4. Once Android has started, upload compatible APKs or MP3, WAV, OGG, FLAC, MP4, JPG, JPEG, PNG, M4A and 3GP files. Use up to 140 ASCII letters, digits, dots, hyphens or underscores per filename. APKs are installed with ADB. Media files are copied to the virtual SD card and sent to Android's media scanner.
