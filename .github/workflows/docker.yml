@@ -3,11 +3,6 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish the Linux AMD64 image to GHCR
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
@@ -43,7 +38,7 @@ jobs:
       - run: docker run --rm --network none xperia-sp:ci python3 -c 'import web,worker,bridge,display'
       - run: docker build -f Dockerfile.network -t xperia-uplink:ci .
   publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
