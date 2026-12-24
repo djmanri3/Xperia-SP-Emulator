@@ -130,7 +130,7 @@ function App(){
  <header><div className="brand">XPERIA <span>SP</span></div><i/> <span className="subtitle">Emulador</span>
  <div className={'status '+(on?'on':'')}><b/>{status.state}</div>
  <button className="console" onClick={()=>open('Diagnóstico')}><Terminal size={17}/><span>Consola</span></button></header>
- <main>
+ <main className={menu?'':'wide'}>
  <section className={'stage '+(angle?'land ':'')+(bare?'bare':'')} ref={stage}>
  <Waves/>
  <div className="toptools"><span><Activity size={15}/>{stats.fps} FPS</span>{icon('Girar dispositivo',RotateCcw,()=>{turn(!angle);if(on)send({type:'tilt',on:!angle})})}{icon(bare?'Mostrar marcos':'Ocultar marcos',Frame,()=>toggleBare(!bare),false,bare)}{icon('Pantalla completa',Maximize,()=>{if(document.fullscreenElement)document.exitFullscreen();else stage.current?.requestFullscreen().catch(error)})}</div>
