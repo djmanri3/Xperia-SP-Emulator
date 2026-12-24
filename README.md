@@ -77,6 +77,8 @@ Share only a dedicated folder. By default, apps with storage access can modify o
 3. Audio is enabled by default when a session starts. If the browser blocks autoplay until the page is interacted with, click anywhere or toggle **Audio** off and on. Try the volume buttons. The Android audio adapter sends stereo PCM to the browser. The SDK's `-no-audio` flag disables playback on the server.
 4. Once Android has started, upload compatible APKs or MP3, WAV, OGG, FLAC, MP4, JPG, JPEG, PNG, M4A and 3GP files. Use up to 140 ASCII letters, digits, dots, hyphens or underscores per filename. APKs are installed with ADB. Media files are copied to the virtual SD card and sent to Android's media scanner.
 
+The **Dispositivo** panel is collapsible: tap its header to fold it away and free vertical space, which helps on phones. Next to the fullscreen button, the frame toggle hides the phone bezels, physical keys and logo so the Android screen fills the stage; combined with **Pantalla completa** it gives an edge-to-edge view on a mobile device.
+
 ## Virtual Wi-Fi and Docker bridge
 
 Android connects to **Xperia-Bridge** at boot. Open **Settings → Wi-Fi** to see it. Android's Wi-Fi service manages the virtual station and obtains its address through DHCP. Apps see Wi-Fi even when the host uses Ethernet. The host's default route determines the physical connection. No wireless adapter, router password or host interface name is required. The station advertises one virtual SSID with simulated signal strength and link speed.

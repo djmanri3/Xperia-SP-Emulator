@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,PointerEvent} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Power,RotateCw,Camera,Volume2,VolumeX,Volume1,Maximize,RotateCcw,Terminal,Upload,ChevronDown,ChevronRight,Smartphone,Cpu,FolderUp,Settings2,Keyboard,HardDrive,ArrowLeft,House,PanelsTopLeft,X,Activity,Monitor,Save,ArchiveRestore,Trash2,Check,Command} from 'lucide-react'
+import {Power,RotateCw,Camera,Volume2,VolumeX,Volume1,Maximize,RotateCcw,Terminal,Upload,ChevronDown,ChevronRight,Smartphone,Cpu,FolderUp,Settings2,Keyboard,HardDrive,ArrowLeft,House,PanelsTopLeft,X,Activity,Monitor,Save,ArchiveRestore,Trash2,Check,Command,Frame} from 'lucide-react'
 import {Stream,request,ws} from './stream'
 import {Waves} from './Waves'
 import './style.css'
@@ -13,6 +13,7 @@ function App(){
  const [selected,select]=useState(''),[color,paint]=useState(localStorage.color||'Negro')
  const [modal,open]=useState(''),[busy,wait]=useState(''),[message,notify]=useState(''),[logs,log]=useState('')
  const [angle,turn]=useState(false),[ram,memory]=useState(1024),[sound,mute]=useState(true)
+ const [menu,setMenu]=useState(true),[bare,toggleBare]=useState(false)
  const [stats,report]=useState({mode:'',fps:0,peak:0}),[level,setLevel]=useState(50)
  const video=useRef<HTMLVideoElement>(null),canvas=useRef<HTMLCanvasElement>(null),stage=useRef<HTMLElement>(null)
  const stream=useRef<Stream|null>(null),touch=useRef<WebSocket|null>(null),control=useRef<WebSocket|null>(null)
@@ -129,9 +130,9 @@ function App(){
  <div className={'status '+(on?'on':'')}><b/>{status.state}</div>
  <button className="console" onClick={()=>open('Diagnóstico')}><Terminal size={17}/><span>Consola</span></button></header>
  <main>
- <section className={'stage '+(angle?'land':'')} ref={stage}>
+ <section className={'stage '+(angle?'land ':'')+(bare?'bare':'')} ref={stage}>
  <Waves/>
- <div className="toptools"><span><Activity size={15}/>{stats.fps} FPS</span>{icon('Girar dispositivo',RotateCcw,()=>{turn(!angle);if(on)send({type:'tilt',on:!angle})})}{icon('Pantalla completa',Maximize,()=>{if(document.fullscreenElement)document.exitFullscreen();else stage.current?.requestFullscreen().catch(error)})}</div>
+ <div className="toptools"><span><Activity size={15}/>{stats.fps} FPS</span>{icon('Girar dispositivo',RotateCcw,()=>{turn(!angle);if(on)send({type:'tilt',on:!angle})})}{icon(bare?'Mostrar marcos':'Ocultar marcos',Frame,()=>toggleBare(!bare),false,bare)}{icon('Pantalla completa',Maximize,()=>{if(document.fullscreenElement)document.exitFullscreen();else stage.current?.requestFullscreen().catch(error)})}</div>
  <div className="space">
  <div className={'phone '+color}>
  <div className="glass"><div className="ear"/><div className="lens"/><div className="sony">SONY</div>
@@ -142,8 +143,9 @@ function App(){
  </div></div>
  <div className="dock">{icon('Atrás',ArrowLeft,()=>key(4),!on)}{icon('Inicio',House,()=>key(3),!on)}{icon('Aplicaciones recientes',PanelsTopLeft,()=>key(187),!on)}<i/>{icon('Bajar volumen',Volume1,()=>key(25),!on)}{icon('Subir volumen',Volume2,()=>key(24),!on)}{icon('Capturar pantalla',Camera,()=>{const a=document.createElement('a');a.href='/api/frame';a.download='Xperia-'+Date.now()+'.jpg';a.click()},!on)}</div>
  </section>
- <aside>
- <div className="heading"><Smartphone size={20}/><h1>Dispositivo</h1></div>
+ <aside className={menu?'':'folded'}>
+ <button type="button" className="heading fold" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Smartphone size={20}/><h1>Dispositivo</h1><ChevronDown size={17}/></button>
+ {menu&&<>
  <div className="device"><div><strong>Sony Xperia SP</strong><small>{item?.model||'Sin firmware'}</small></div>
  <div className="swatches">{colors.map(c=><button className={c+' '+(color===c?'chosen':'')} aria-label={c} title={c} key={c} onClick={()=>{localStorage.color=c;paint(c)}}/>)}</div></div>
  <div className="actions"><button className={'primary '+(on?'stop':'')} disabled={!!busy||!item?.compatible||!status.engine} onClick={()=>machine(on?'stop':'start')}><Power size={17}/>{on?'Apagar':'Encender'}</button>
@@ -161,6 +163,7 @@ function App(){
  {row(Keyboard,'Teclado y texto',()=>open('Teclado y texto'),!on)}
  {row(Settings2,'Hardware y almacenamiento',()=>open('Hardware y almacenamiento'),!item)}
  <footer><Cpu size={15}/> ARMv7 · Goldfish <span>{stats.mode||'Sin sesión'}</span></footer>
+ </>}
  </aside>
  </main>
  {modal&&<div className="shade" onClick={()=>open('')}><section className="dialog" role="dialog" aria-label={modal} onClick={e=>e.stopPropagation()}><div className="heading"><h1>{modal}</h1>{icon('Cerrar',X,()=>open(''))}</div>
