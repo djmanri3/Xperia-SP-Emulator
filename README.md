@@ -135,7 +135,7 @@ docker compose exec -T engine adb reconnect
 
 ## Audio diagnostics
 
-Enable **Audio** in a browser with AudioWorklet support on localhost or HTTPS. The web service fans out stereo PCM to each listening tab. A 220 ms buffer and pitch-preserving time stretching (WSOLA) compensate for irregular packet delivery and a slow guest clock. Playback can be slower than the original tempo when Android runs below real time. Open **Consola** to check buffer duration, underruns since activation and playback speed. An underrun counter of zero measures buffer continuity, not sound quality.
+Enable **Audio** in the browser. On localhost or HTTPS the audio uses an AudioWorklet; over plain http on the LAN (where browsers hide AudioWorklet) it automatically falls back to a ScriptProcessorNode. The web service fans out stereo PCM over a dedicated WebSocket to each listening tab. A 220 ms buffer and pitch-preserving time stretching (WSOLA) compensate for irregular packet delivery and a slow guest clock. Playback can be slower than the original tempo when Android runs below real time. Open **Consola** to check buffer duration, underruns since activation and playback speed. An underrun counter of zero measures buffer continuity, not sound quality.
 
 The engine defaults to a four-CPU quota. Set `XPERIA_CPUS` in `.env` before recreating the containers to change it. Run `node tests/pcm.cjs` to test the audio timing logic with silent blocks.
 
