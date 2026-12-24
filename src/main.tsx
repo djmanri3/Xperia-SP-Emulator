@@ -121,7 +121,7 @@ function App(){
  },[modal,item?.id])
  const icon=(name:string,Icon:any,click:()=>void,disabled=false,active=false)=><button type="button" className={'icon '+(active?'active':'')} aria-label={name} title={name} onClick={click} disabled={disabled}><Icon size={19}/></button>
  const row=(Icon:any,title:string,click:()=>void,disabled=false)=><button className="row" onClick={click} disabled={disabled}><Icon size={18}/>{title}<ChevronRight size={16}/></button>
- function audio(){stream.current?.sound(!sound).catch(()=>{stream.current?.sound(false);mute(false);notify('No se pudo iniciar el audio. Usa localhost o HTTPS y un navegador compatible con AudioWorklet.')});mute(!sound)}
+ function audio(){stream.current?.sound(!sound).catch(()=>{stream.current?.sound(false);mute(false);notify('No se pudo iniciar el audio. Comprueba la configuración de audio del navegador.')});mute(!sound)}
  return <>
  <header><div className="brand">XPERIA <span>SP</span></div><i/> <span className="subtitle">Emulador</span>
  <div className={'status '+(on?'on':'')}><b/>{status.state}</div>

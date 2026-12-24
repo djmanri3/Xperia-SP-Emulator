@@ -1,3 +1,4 @@
+import {pcmFallback,type PcmReport} from './pcm-fallback'
 export const ws=(path:string)=>new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+path)
 export async function request(url:string,body?:any){
  const r=await fetch(url,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-SP':'1'},body:JSON.stringify(body)})
@@ -83,21 +84,32 @@ export class Stream {
    if(!on)return
    const audio=this.audio=new AudioContext({sampleRate:44100,latencyHint:'playback'})
    await audio.resume()
-   await audio.audioWorklet.addModule(new URL('./pcm-worklet.js',import.meta.url))
    if(this.audio!==audio || this.stopped)return
-   const player=new AudioWorkletNode(audio,'xperia-pcm',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]})
-   player.connect(audio.destination)
-   player.port.onmessage=({data})=>{
-     this.peak=Math.max(this.peak,data.peak)
-     this.bufferMs=data.ms
-     this.gaps=data.gaps
-     this.speed=data.speed
+   const report=(r:PcmReport)=>{
+     this.peak=Math.max(this.peak,r.peak)
+     this.bufferMs=r.ms
+     this.gaps=r.gaps
+     this.speed=r.speed
+   }
+   let feed:(data:ArrayBuffer)=>void
+   if(audio.audioWorklet){
+     await audio.audioWorklet.addModule(new URL('./pcm-worklet.js',import.meta.url))
+     if(this.audio!==audio || this.stopped)return
+     const player=new AudioWorkletNode(audio,'xperia-pcm',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]})
+     player.connect(audio.destination)
+     player.port.onmessage=({data})=>report(data)
+     feed=data=>player.port.postMessage(data,[data])
+   }else{
+     // Browsers only expose AudioWorklet in secure contexts (HTTPS or
+     // localhost). Over plain http on the LAN fall back to ScriptProcessorNode.
+     const player=pcmFallback(audio,report)
+     feed=data=>player.feed(data)
    }
    const connect=()=>{
      if(this.audio!==audio || this.stopped)return
      const socket=this.pcm=ws('/ws/audio')
      socket.binaryType='arraybuffer'
-     socket.onmessage=e=>player.port.postMessage(e.data,[e.data])
+     socket.onmessage=e=>feed(e.data)
      socket.onclose=()=>{if(this.pcm===socket)setTimeout(connect,500)}
    }
    connect()
