@@ -20,6 +20,7 @@ export class Stream {
  stopped=false
  enabled=false
  wake?:()=>void
+ sink?:HTMLAudioElement
  constructor(public video:HTMLVideoElement,public canvas:HTMLCanvasElement,public report:(mode:string,fps:number,peak:number)=>void){
    this.timer=window.setInterval(()=>{
     this.report(this.frame?'WebSocket':this.pc?.connectionState==='connected'?'WebRTC':'Conectando',this.count,this.peak)
@@ -82,6 +83,8 @@ export class Stream {
    this.audio?.close()
    this.audio=undefined
    this.wake?.();this.wake=undefined
+   this.sink?.pause()
+   if(this.sink)this.sink.srcObject=null
    this.bufferMs=this.gaps=0
    if(!on)return
    const audio=this.audio=new AudioContext({sampleRate:44100,latencyHint:'playback'})
@@ -89,8 +92,16 @@ export class Stream {
    // suspended. Do not block the PCM setup on it; resume on the first
    // interaction instead. The ring buffers drop stale samples until then.
    audio.resume().catch(()=>{})
+   // Route the mixer through a MediaStreamDestination into a hidden <audio>
+   // element instead of the context's destination: browsers only expose media
+   // controls (media session, OS lock-screen/notification) for HTMLMediaElement
+   // playback, never for a bare WebAudio graph.
+   const dest=audio.createMediaStreamDestination()
+   // Drop the context fallback once the element plays, so audio is never
+   // doubled. Safe no-op while nothing is connected.
+   const direct=()=>{if(this.audio===audio && !this.stopped)dest.disconnect(audio.destination)}
    if(audio.state==='suspended'){
-     const wake=()=>{audio.resume().catch(()=>{})}
+     const wake=()=>{audio.resume().catch(()=>{});this.sink?.play().then(direct).catch(()=>{})}
      this.wake=wake
      window.addEventListener('pointerdown',wake,{once:true})
      window.addEventListener('keydown',wake,{once:true})
@@ -107,15 +118,27 @@ export class Stream {
      await audio.audioWorklet.addModule(new URL('./pcm-worklet.js',import.meta.url))
      if(this.audio!==audio || this.stopped)return
      const player=new AudioWorkletNode(audio,'xperia-pcm',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]})
-     player.connect(audio.destination)
+     player.connect(dest)
      player.port.onmessage=({data})=>report(data)
      feed=data=>player.port.postMessage(data,[data])
    }else{
      // Browsers only expose AudioWorklet in secure contexts (HTTPS or
      // localhost). Over plain http on the LAN fall back to ScriptProcessorNode.
-     const player=pcmFallback(audio,report)
+     const player=pcmFallback(audio,report,dest)
      feed=data=>player.feed(data)
    }
+   if(!this.sink){
+     const sink=this.sink=document.createElement('audio')
+     sink.style.cssText='position:fixed;left:-9px;top:-9px;width:1px;height:1px;opacity:.01;pointer-events:none'
+     document.body.appendChild(sink)
+   }
+   const sink=this.sink
+   sink.srcObject=dest.stream
+   // The element is the only output. If playback is refused (autoplay policy
+   // or an old browser without srcObject support) fall back to the context's
+   // destination so sound is never lost; the wake listener retries the element
+   // and removes the fallback once it plays.
+   sink.play().then(direct).catch(()=>{if(this.audio===audio && !this.stopped)dest.connect(audio.destination)})
    const connect=()=>{
      if(this.audio!==audio || this.stopped)return
      const socket=this.pcm=ws('/ws/audio')
@@ -127,7 +150,7 @@ export class Stream {
  }
  close(){
    this.stopped=true;clearInterval(this.timer);clearTimeout(this.timeout)
-   this.sound(false);this.pc?.close();this.frame?.close()
+   this.sound(false);this.sink?.remove();this.sink=undefined;this.pc?.close();this.frame?.close()
    this.video.style.visibility='hidden';this.video.srcObject=null
    this.canvas.getContext('2d')!.clearRect(0,0,450,800)
  }

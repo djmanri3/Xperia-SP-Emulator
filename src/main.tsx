@@ -36,17 +36,29 @@ function App(){
    socket.onclose=()=>{if(!done)setTimeout(()=>connect(ref,url),850)}
   }
   let lights:WebSocket
+  let last:string|undefined
   const illuminate=()=>{
    if(done)return
    lights=ws('/ws/illumination')
    lights.onmessage=e=>{
     if(done||!led.current)return
-    const [color,music,level]=JSON.parse(e.data)
+    const [color,music,level,track]=JSON.parse(e.data)
     const bar=led.current
     bar.style.color=color||'#006cff'
     bar.dataset.mode=music?'walkman':'theme'
     bar.style.opacity=String(music?.36+.64*level:.68)
     bar.style.filter='brightness('+(music?.65+level*1.6:1)+')'
+    // Expose the guest track to the browser/OS media controls. The backend
+    // keeps the last title while paused and sends '' once the player closes.
+    const ms=navigator.mediaSession
+    if(!ms)return
+    const t=track||''
+    if(t!==last){
+     last=t
+     const at=t.indexOf(' - ')
+     ms.metadata=at>0?new MediaMetadata({title:t.slice(at+3),artist:t.slice(0,at),album:'Walkman'}):t?new MediaMetadata({title:t,album:'Walkman'}):null
+    }
+    ms.playbackState=t?(music?'playing':'paused'):'none'
    }
    lights.onclose=()=>{
     if(done)return
@@ -56,11 +68,15 @@ function App(){
    }
   }
   illuminate()
+  // Route the browser/OS media controls to the guest Walkman transport keys.
+  const mediaKeys:Record<string,number>={play:126,pause:127,playpause:85,previoustrack:88,nexttrack:87,stop:86}
+  const ms=navigator.mediaSession
+  if(ms)for(const a of Object.keys(mediaKeys) as MediaSessionAction[])ms.setActionHandler(a,()=>key(mediaKeys[a]))
   connect(touch,'/touch');connect(control,'/ws/control')
   const s=stream.current=new Stream(video.current!,canvas.current!,(mode,fps,peak)=>report({mode,fps,peak}))
   mute(true)
   s.sound(true).catch(()=>{mute(false);notify('No se pudo iniciar el audio. Comprueba la configuración de audio del navegador.')})
-  return()=>{done=true;lights.close();led.current?.removeAttribute("style");led.current?.removeAttribute("data-mode");touch.current?.close();control.current?.close();s.close();mute(false);report({mode:'',fps:0,peak:0})}
+  return()=>{done=true;lights.close();if(ms){ms.metadata=null;ms.playbackState='none';for(const a of Object.keys(mediaKeys) as MediaSessionAction[])ms.setActionHandler(a,null)}led.current?.removeAttribute("style");led.current?.removeAttribute("data-mode");touch.current?.close();control.current?.close();s.close();mute(false);report({mode:'',fps:0,peak:0})}
  },[status.active])
  function send(x:object){
   if(control.current?.readyState===1)control.current.send(JSON.stringify(x))

@@ -92,7 +92,7 @@ async def lights(sock:WebSocket):
     q=None
     try:
         while True:
-            color,music=illumination.current()
+            color,music,track=illumination.current()
             if music and q is None:
                 q=subscribe_pcm(4)
             elif not music and q is not None:
@@ -102,7 +102,7 @@ async def lights(sock:WebSocket):
             if q is not None:
                 while not q.empty():
                     level=max(level,illumination.intensity(q.get_nowait()))
-            await sock.send_json([color,music,round(level,3)])
+            await sock.send_json([color,music,round(level,3),track])
             await asyncio.sleep(.06 if music else .3)
     except (WebSocketDisconnect,OSError):
         pass

@@ -141,6 +141,10 @@ Audio is enabled by default. On localhost or HTTPS the audio uses an AudioWorkle
 
 The engine defaults to a four-CPU quota. Set `XPERIA_CPUS` in `.env` before recreating the containers to change it. Run `node tests/pcm.cjs` to test the audio timing logic with silent blocks.
 
+## Media controls
+
+While WALKMAN plays, the current track is exposed to the browser's media controls (Media Session API): title and artist appear in the browser UI, the Android lock screen and notification shade, and iOS Control Center, and the transport buttons (play, pause, previous, next, stop) send the matching media keys to the guest. The engine reads the Walkman notification ticker from `dumpsys notification` about every 0.65 s and the web service relays it to the UI. The last title is kept while playback is paused and the session is cleared when the player is closed. Audio is routed through a hidden `<audio>` element so browsers treat the stream as media playback, which is what surfaces the OS media notification.
+
 ## Persistence, backups and updates
 
 Each installation has its own `data/<id>/` directory with the original upload, SHA-256 metadata, extracted partitions, adapted `bridge-system.img`, boot ramdisk `gold.img`, persistent `user.img` and `sd.img`, and the latest `boot.log`. Power off Android from the web interface before making a backup or updating. Save and restore operate on both disks with Android stopped. There is one save slot per installation. Restoring overwrites current data. Factory reset removes both active disks.
@@ -155,7 +159,7 @@ After changes to the native adapters or ramdisk, move only `bridge-system.img` o
 
 ## Architecture and limitations
 
-- **Web** serves React, TypeScript and Vite through FastAPI and communicates with the engine over Unix sockets. If WebRTC cannot connect, video falls back to JPEG frames over WebSocket. Audio always uses a dedicated WebSocket and Web Audio. Touch gestures go through the emulator console.
+- **Web** serves React, TypeScript and Vite through FastAPI and communicates with the engine over Unix sockets. If WebRTC cannot connect, video falls back to JPEG frames over WebSocket. Audio always uses a dedicated WebSocket and Web Audio, bridged into a hidden audio element so the Media Session API can expose playback. Touch gestures go through the emulator console.
 - **Engine** runs the ARMv7 Goldfish emulator, Xvfb and ADB. `backend/adapt.py` uses debugfs on a copy of Sony's system partition. It adapts the SDK ramdisk, framework loading, graphics, audio and networking. The profile uses an emulated Cortex-A8, 512–1024 MiB RAM, a 720 × 1280 display and a 512 MiB SD card. OpenGL ES translation can run on Mesa software rendering. Performance depends on host CPU speed.
 - **Native adapters** in `native/` handle graphics buffers, stereo PCM and the station protocol expected by [Android API 16 WifiNative](https://android.googlesource.com/platform/frameworks/base/+/android-4.1.2_r1/wifi/java/android/net/wifi/WifiNative.java). Deep kernel suspend is disabled to keep the SD card and ADB available while the screen is off.
 - **Compatibility** covers one running session at a time. Xperia Home, WALKMAN, Album and Movies opened on the tested C5303. C5302 and C5306 on 4.1.2 use the same experimental profile. Android 4.3 needs a separate boot profile. The original Adreno 320, camera, cellular modem, device-specific sensors and full 8 GB storage are not reproduced. The light bar follows the seven stock Sony themes. During active WALKMAN illumination it pulses with PCM levels and samples the cover tint from the portrait Now Playing screen. It retains the last tint for that audio session in the background and otherwise falls back to the theme. Some widgets, codecs and apps may fail.

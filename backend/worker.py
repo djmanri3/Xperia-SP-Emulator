@@ -119,7 +119,9 @@ def machine(body:dict):
 def control(b:dict):
     if not e.alive(): raise ValueError('Dispositivo apagado')
     k=b['type']
-    if k=='key' and b['code'] in (3,4,24,25,26,27,66,67,82,187,19,20,21,22,23,85):
+    # Media keys 86-88 and 126-127 drive the browser media controls (Media
+    # Session); 85 is the play/pause toggle used by the lock screen too.
+    if k=='key' and b['code'] in (3,4,24,25,26,27,66,67,82,85,86,87,88,126,127,187,19,20,21,22,23):
         if b['code']==26:
             e.adb('emu','event','send','1:116:1','0:0:0','1:116:0','0:0:0')
         else:

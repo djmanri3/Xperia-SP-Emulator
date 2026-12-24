@@ -1,15 +1,24 @@
+import json
 import struct
+import time
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
-from backend.illumination import intensity, read_guest, walkman_color
+from backend import illumination
+from backend.illumination import current, intensity, now_playing, read_guest, walkman_color
+
+NOTIFY = ('Current Notification List:\n'
+          '  NotificationRecord{41593ea0 pkg=com.sonyericsson.music user=UserHandle{0} id=1\n'
+          '    tickerText=Rihanna - Where Have You Been?\n')
 
 
 class LightTests(unittest.TestCase):
     def test_theme_and_owner(self):
         skin = 'enabled -> /data/resource-cache/system@app@GreenTheme.apk@idmap\r\n'
         adb = Mock(return_value=skin + '<string name="audio">com.other</string>')
-        self.assertEqual(read_guest(adb), ('#31cf18', (), False))
+        self.assertEqual(read_guest(adb), ('#31cf18', (), False, ''))
         adb.assert_called_once()
         info = skin + '<string name="audio">com.sonyericsson.music</string>'
         dump = ('u0_a48 2055 62 S com.sonyericsson.music\n'
@@ -17,8 +26,28 @@ class LightTests(unittest.TestCase):
                 ' 0 576 3 1 0x00000003 29 1024 12288 A 0 3 44100\n'
                 'mCurrentFocus=Window{abc com.sonyericsson.music/com.sonyericsson.music.MusicActivity paused=false}')
         for session, expected in [('29', {29}), ('30', set())]:
-            adb.side_effect = [info, dump.replace('29 1024', session + ' 1024')]
-            self.assertEqual(read_guest(adb), ('#31cf18', expected, True))
+            adb.side_effect = [info, dump.replace('29 1024', session + ' 1024'), NOTIFY]
+            self.assertEqual(read_guest(adb), ('#31cf18', expected, True, 'Rihanna - Where Have You Been?'))
+
+    def test_now_playing(self):
+        # The ticker holds 'Artist - Title' while playing and is cleared
+        # (null) while paused; a missing record means the player was closed.
+        self.assertEqual(now_playing(NOTIFY), 'Rihanna - Where Have You Been?')
+        self.assertEqual(now_playing(NOTIFY.replace('Rihanna - Where Have You Been?', 'null')), '')
+        self.assertIsNone(now_playing('Current Notification List:\n  (nothing)\n'))
+        self.assertIsNone(now_playing(NOTIFY.replace('com.sonyericsson.music', 'com.other')))
+
+    def test_current_state(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'illumination.json'
+            with patch.object(illumination, 'STATE', path):
+                self.assertEqual(current(), (None, False, ''))  # Missing file.
+                path.write_text(json.dumps([time.monotonic(), '#00aeff', True, 'A - B']))
+                self.assertEqual(current(), ('#00aeff', True, 'A - B'))
+                path.write_text(json.dumps([time.monotonic(), '#00aeff', False]))  # Legacy.
+                self.assertEqual(current(), ('#00aeff', False, ''))
+                path.write_text(json.dumps([time.monotonic() - 10, '#00aeff', True, 'A - B']))
+                self.assertEqual(current(), (None, False, ''))  # Stale.
 
     def test_player_gradient(self):
         image = Mock(size=(450, 800))

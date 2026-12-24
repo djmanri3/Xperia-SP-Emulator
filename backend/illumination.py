@@ -49,19 +49,34 @@ def player_tint(client):
     return None
 
 
+def now_playing(dump):
+    """Walkman's now-playing tickerText: the 'Artist - Title' string, '' while
+    the player is paused (the ticker is cleared) or None once the notification
+    is gone (the player was closed)."""
+    seen = False
+    for block in dump.split('NotificationRecord{')[1:]:
+        head, _, body = block.partition('\n')
+        if 'pkg=com.sonyericsson.music' not in head: continue
+        seen = True
+        ticker = re.search(r'tickerText=(.+)', body)
+        text = ticker.group(1).strip() if ticker else ''
+        if text and text != 'null': return text
+    return '' if seen else None
+
+
 def read_guest(adb):
     info = adb('shell', QUERY, timeout=2)
     skin = re.search(r'@([A-Za-z]+)\.apk@idmap\s*$', info, re.M)
     color = COLORS.get(skin[1]) if skin else None
     if '<string name="audio">com.sonyericsson.music</string>' not in info:
-        return color, (), False
+        return color, (), False, ''
     if __package__:
         from .runtime_audio import active_sessions
     else:
         from runtime_audio import active_sessions
     dump = adb('shell', 'ps; dumpsys media.audio_flinger; dumpsys window windows', timeout=2)
     visible = bool(re.search(r'mCurrentFocus=Window\{[^\n]* com\.sonyericsson\.music/com\.sonyericsson\.music\.MusicActivity\s', dump))
-    return color, active_sessions(dump, dump), visible
+    return color, active_sessions(dump, dump), visible, now_playing(adb('shell', 'dumpsys notification', timeout=2))
 
 
 def monitor(instance, adb):
@@ -71,20 +86,24 @@ def monitor(instance, adb):
 
 
 def watch(instance, adb, client):
-    previous = tint = None
+    previous = tint = track = None
     while instance.poll() is None:
         try:
-            color, sessions, visible = read_guest(adb)
+            color, sessions, visible, now = read_guest(adb)
             if sessions != previous:
                 previous, tint = sessions, None
             if sessions and visible:
                 tint = player_tint(client) or tint
+            if now:
+                track = now
+            elif now is None:
+                track = ''
             music = bool(sessions)
             color = tint or color
             if instance.poll() is not None:
                 return
             tmp = STATE.with_suffix('.tmp')
-            tmp.write_text(json.dumps([time.monotonic(), color, music]))
+            tmp.write_text(json.dumps([time.monotonic(), color, music, track or '']))
             tmp.replace(STATE)
         except (RuntimeError, OSError, TimeoutExpired):
             pass  # The reader expires old values when Android goes offline.
@@ -93,12 +112,13 @@ def watch(instance, adb, client):
 
 def current():
     try:
-        stamp, color, music = json.loads(STATE.read_text())
-        if 0 <= time.monotonic() - stamp < 2.5:
-            return color, music
-    except (OSError, ValueError):
+        data = json.loads(STATE.read_text())
+        if 0 <= time.monotonic() - data[0] < 2.5:
+            # Older state files predate the track field.
+            return data[1], data[2], data[3] if len(data) > 3 else ''
+    except (OSError, ValueError, IndexError, TypeError):
         pass
-    return None, False
+    return None, False, ''
 
 
 def intensity(blocks):
