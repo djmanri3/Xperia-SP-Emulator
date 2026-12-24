@@ -1,6 +1,7 @@
 import asyncio,io,os,time,fractions
 import httpx
 import illumination
+import artwork
 from fastapi import FastAPI,Request,WebSocket,WebSocketDisconnect,Response,HTTPException
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -39,6 +40,17 @@ async def guard(req,call_next):
     r.headers['X-Frame-Options']='DENY'
     r.headers['Cache-Control']='no-store'
     return r
+
+@app.get('/api/artwork/{filename}')
+def album_cover(filename:str):
+    track=illumination.current()[2]
+    path=artwork.cover_path(track)
+    if not track or filename!=path.name:
+        raise HTTPException(404)
+    try:
+        return Response(path.read_bytes(),media_type='image/jpeg')
+    except FileNotFoundError:
+        raise HTTPException(404)
 
 @app.api_route('/api/{path}',methods=['GET','POST'])
 async def proxy(path:str,request:Request):
@@ -102,7 +114,9 @@ async def lights(sock:WebSocket):
             if q is not None:
                 while not q.empty():
                     level=max(level,illumination.intensity(q.get_nowait()))
-            await sock.send_json([color,music,round(level,3),track])
+            cover=artwork.cover_path(track)
+            url='/api/artwork/'+cover.name if track and cover.is_file() else ''
+            await sock.send_json([color,music,round(level,3),track,url])
             await asyncio.sleep(.06 if music else .3)
     except (WebSocketDisconnect,OSError):
         pass

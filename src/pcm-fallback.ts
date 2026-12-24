@@ -5,7 +5,7 @@
 const MASK=65535,TARGET=11264
 type Lane={pcm:Int16Array,write:number,pos:number,playing:boolean,last:number}
 export type PcmReport={peak:number,gaps:number,ms:number,speed:number}
-export function pcmFallback(audio:AudioContext,report:(r:PcmReport)=>void,out?:AudioNode){
+export function pcmFallback(audio:AudioContext,report:(r:PcmReport)=>void){
  const lanes=new Map<number,Lane>()
  let time=0,gaps=0,peak=0,reported=0
  const node=audio.createScriptProcessor(2048,0,2)
@@ -44,7 +44,7 @@ export function pcmFallback(audio:AudioContext,report:(r:PcmReport)=>void,out?:A
    peak=0
   }
  }
- node.connect(out||audio.destination)
+ node.connect(audio.destination)
  return {
   feed(data:ArrayBuffer){
    const packet=new DataView(data)
