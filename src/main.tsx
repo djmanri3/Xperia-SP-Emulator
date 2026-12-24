@@ -13,7 +13,8 @@ function App(){
  const [selected,select]=useState(''),[color,paint]=useState(localStorage.color||'Negro')
  const [modal,open]=useState(''),[busy,wait]=useState(''),[message,notify]=useState(''),[logs,log]=useState('')
  const [angle,turn]=useState(false),[ram,memory]=useState(1024),[sound,mute]=useState(true)
- const [menu,setMenu]=useState(true),[bare,toggleBare]=useState(false)
+ const [menu,setMenu]=useState(localStorage.menu!=='0'),[bare,toggleBare]=useState(false)
+ const toggleMenu=()=>{localStorage.menu=menu?'0':'1';setMenu(!menu)}
  const [stats,report]=useState({mode:'',fps:0,peak:0}),[level,setLevel]=useState(50)
  const video=useRef<HTMLVideoElement>(null),canvas=useRef<HTMLCanvasElement>(null),stage=useRef<HTMLElement>(null)
  const stream=useRef<Stream|null>(null),touch=useRef<WebSocket|null>(null),control=useRef<WebSocket|null>(null)
@@ -144,7 +145,7 @@ function App(){
  <div className="dock">{icon('Atrás',ArrowLeft,()=>key(4),!on)}{icon('Inicio',House,()=>key(3),!on)}{icon('Aplicaciones recientes',PanelsTopLeft,()=>key(187),!on)}<i/>{icon('Bajar volumen',Volume1,()=>key(25),!on)}{icon('Subir volumen',Volume2,()=>key(24),!on)}{icon('Capturar pantalla',Camera,()=>{const a=document.createElement('a');a.href='/api/frame';a.download='Xperia-'+Date.now()+'.jpg';a.click()},!on)}</div>
  </section>
  <aside className={menu?'':'folded'}>
- <button type="button" className="heading fold" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Smartphone size={20}/><h1>Dispositivo</h1><ChevronDown size={17}/></button>
+ <button type="button" className="heading fold" aria-expanded={menu} onClick={toggleMenu}><Smartphone size={20}/><h1>Dispositivo</h1><ChevronDown size={17}/></button>
  {menu&&<>
  <div className="device"><div><strong>Sony Xperia SP</strong><small>{item?.model||'Sin firmware'}</small></div>
  <div className="swatches">{colors.map(c=><button className={c+' '+(color===c?'chosen':'')} aria-label={c} title={c} key={c} onClick={()=>{localStorage.color=c;paint(c)}}/>)}</div></div>
@@ -165,6 +166,7 @@ function App(){
  <footer><Cpu size={15}/> ARMv7 · Goldfish <span>{stats.mode||'Sin sesión'}</span></footer>
  </>}
  </aside>
+ {!menu&&<button type="button" className="unfold" title="Mostrar panel de Dispositivo" aria-label="Mostrar panel de Dispositivo" onClick={toggleMenu}><Smartphone size={17}/></button>}
  </main>
  {modal&&<div className="shade" onClick={()=>open('')}><section className="dialog" role="dialog" aria-label={modal} onClick={e=>e.stopPropagation()}><div className="heading"><h1>{modal}</h1>{icon('Cerrar',X,()=>open(''))}</div>
  {modal==='Diagnóstico'&&<><p>{stats.mode} · {stats.fps} FPS · {status.packets} paquetes PCM</p><p>Pico de audio recibido · {stats.peak.toFixed(5)}</p>{sound&&<p>Búfer · {stream.current?.bufferMs} ms · Cortes · {stream.current?.gaps} · Ritmo · {Math.round((stream.current?.speed??1)*100)} %</p>}<pre>{logs||'Sin registros'}</pre></>}
