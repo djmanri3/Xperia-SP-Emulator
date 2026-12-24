@@ -90,6 +90,8 @@ services:
   web:
     <<: *app
     depends_on: [engine]
+    environment:
+      XPERIA_WEB_HOSTS: "${XPERIA_WEB_HOSTS:-*}"
     # 0.0.0.0 exposes the UI to the whole LAN (no authentication). Set
     # XPERIA_WEB_BIND=127.0.0.1 in .env to keep it local-only.
     ports: ["${XPERIA_WEB_BIND:-0.0.0.0}:8180:8080"]

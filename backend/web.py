@@ -1,4 +1,4 @@
-import asyncio,io,time,fractions
+import asyncio,io,os,time,fractions
 import httpx
 import illumination
 from fastapi import FastAPI,Request,WebSocket,WebSocketDisconnect,Response,HTTPException
@@ -9,7 +9,10 @@ from av import VideoFrame
 from PIL import Image
 
 app=FastAPI(docs_url=None,redoc_url=None)
-app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1'])
+# The UI listens on the whole LAN by default, so any Host header is valid.
+# Set XPERIA_WEB_HOSTS (comma-separated, wildcards allowed) to restore
+# DNS-rebinding protection, e.g. 'localhost,127.0.0.1' or '*.mylan.example'.
+app.add_middleware(TrustedHostMiddleware,allowed_hosts=[h.strip() for h in os.environ.get('XPERIA_WEB_HOSTS','*').split(',') if h.strip()])
 client=httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds='/ipc/engine.sock'),base_url='http://engine',timeout=300)
 fast=httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds='/ipc/display.sock'),base_url='http://display',timeout=2)
 
