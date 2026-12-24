@@ -3,7 +3,7 @@
 name: xperia-sp
 
 x-defaults: &defaults
-  image: "${XPERIA_IMAGE:?Set XPERIA_IMAGE to the GHCR image in .env}"
+  image: ghcr.io/djmanri3/xperia-sp-emulator:
   platform: linux/amd64
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
