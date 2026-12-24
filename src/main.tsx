@@ -12,7 +12,7 @@ function App(){
  const [status,setStatus]=useState<Status>({state:'Conectando',engine:false,items:[],active:null,packets:0})
  const [selected,select]=useState(''),[color,paint]=useState(localStorage.color||'Negro')
  const [modal,open]=useState(''),[busy,wait]=useState(''),[message,notify]=useState(''),[logs,log]=useState('')
- const [angle,turn]=useState(false),[ram,memory]=useState(1024),[sound,mute]=useState(false)
+ const [angle,turn]=useState(false),[ram,memory]=useState(1024),[sound,mute]=useState(true)
  const [stats,report]=useState({mode:'',fps:0,peak:0}),[level,setLevel]=useState(50)
  const video=useRef<HTMLVideoElement>(null),canvas=useRef<HTMLCanvasElement>(null),stage=useRef<HTMLElement>(null)
  const stream=useRef<Stream|null>(null),touch=useRef<WebSocket|null>(null),control=useRef<WebSocket|null>(null)
@@ -56,6 +56,8 @@ function App(){
   illuminate()
   connect(touch,'/touch');connect(control,'/ws/control')
   const s=stream.current=new Stream(video.current!,canvas.current!,(mode,fps,peak)=>report({mode,fps,peak}))
+  mute(true)
+  s.sound(true).catch(()=>{mute(false);notify('No se pudo iniciar el audio. Comprueba la configuración de audio del navegador.')})
   return()=>{done=true;lights.close();led.current?.removeAttribute("style");led.current?.removeAttribute("data-mode");touch.current?.close();control.current?.close();s.close();mute(false);report({mode:'',fps:0,peak:0})}
  },[status.active])
  function send(x:object){

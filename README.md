@@ -74,7 +74,7 @@ Share only a dedicated folder. By default, apps with storage access can modify o
 
 1. Select an existing installation or import your own FTF, `system.sin` or uncompressed ext4 `system.img` using the browser. The local `Firmware/` directory is optional and, in the registry deployment, is mounted read-only at `/firmware` inside the engine. Files there are not imported automatically. The upload limit is 4 GiB per file. The SIN reader supports the v2 block format implemented in `backend/firmware.py`. Block hashes check integrity and do not authenticate the publisher.
 2. Select the installation and click **Encender**. The first boot prepares an adapted system copy and Android's cache. Allow several minutes. Drag the lock screen up or down with the mouse or a finger. Use the physical power button to wake the display.
-3. Enable sound in the browser so it can play audio. Try the volume buttons. The Android audio adapter sends stereo PCM to the browser. The SDK's `-no-audio` flag disables playback on the server.
+3. Audio is enabled by default when a session starts. If the browser blocks autoplay until the page is interacted with, click anywhere or toggle **Audio** off and on. Try the volume buttons. The Android audio adapter sends stereo PCM to the browser. The SDK's `-no-audio` flag disables playback on the server.
 4. Once Android has started, upload compatible APKs or MP3, WAV, OGG, FLAC, MP4, JPG, JPEG, PNG, M4A and 3GP files. Use up to 140 ASCII letters, digits, dots, hyphens or underscores per filename. APKs are installed with ADB. Media files are copied to the virtual SD card and sent to Android's media scanner.
 
 ## Virtual Wi-Fi and Docker bridge
@@ -135,7 +135,7 @@ docker compose exec -T engine adb reconnect
 
 ## Audio diagnostics
 
-Enable **Audio** in the browser. On localhost or HTTPS the audio uses an AudioWorklet; over plain http on the LAN (where browsers hide AudioWorklet) it automatically falls back to a ScriptProcessorNode. The web service fans out stereo PCM over a dedicated WebSocket to each listening tab. A 220 ms buffer and pitch-preserving time stretching (WSOLA) compensate for irregular packet delivery and a slow guest clock. Playback can be slower than the original tempo when Android runs below real time. Open **Consola** to check buffer duration, underruns since activation and playback speed. An underrun counter of zero measures buffer continuity, not sound quality.
+Audio is enabled by default. On localhost or HTTPS the audio uses an AudioWorklet; over plain http on the LAN (where browsers hide AudioWorklet) it automatically falls back to a ScriptProcessorNode. The web service fans out stereo PCM over a dedicated WebSocket to each listening tab. A 220 ms buffer and pitch-preserving time stretching (WSOLA) compensate for irregular packet delivery and a slow guest clock. Playback can be slower than the original tempo when Android runs below real time. Open **Consola** to check buffer duration, underruns since activation and playback speed. An underrun counter of zero measures buffer continuity, not sound quality.
 
 The engine defaults to a four-CPU quota. Set `XPERIA_CPUS` in `.env` before recreating the containers to change it. Run `node tests/pcm.cjs` to test the audio timing logic with silent blocks.
 

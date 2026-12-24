@@ -19,6 +19,7 @@ export class Stream {
  timeout=0
  stopped=false
  enabled=false
+ wake?:()=>void
  constructor(public video:HTMLVideoElement,public canvas:HTMLCanvasElement,public report:(mode:string,fps:number,peak:number)=>void){
    this.timer=window.setInterval(()=>{
     this.report(this.frame?'WebSocket':this.pc?.connectionState==='connected'?'WebRTC':'Conectando',this.count,this.peak)
@@ -80,10 +81,20 @@ export class Stream {
    this.pcm=undefined
    this.audio?.close()
    this.audio=undefined
+   this.wake?.();this.wake=undefined
    this.bufferMs=this.gaps=0
    if(!on)return
    const audio=this.audio=new AudioContext({sampleRate:44100,latencyHint:'playback'})
-   await audio.resume()
+   // Autoplay policy: without a prior user gesture the context stays
+   // suspended. Do not block the PCM setup on it; resume on the first
+   // interaction instead. The ring buffers drop stale samples until then.
+   audio.resume().catch(()=>{})
+   if(audio.state==='suspended'){
+     const wake=()=>{audio.resume().catch(()=>{})}
+     this.wake=wake
+     window.addEventListener('pointerdown',wake,{once:true})
+     window.addEventListener('keydown',wake,{once:true})
+   }
    if(this.audio!==audio || this.stopped)return
    const report=(r:PcmReport)=>{
      this.peak=Math.max(this.peak,r.peak)
