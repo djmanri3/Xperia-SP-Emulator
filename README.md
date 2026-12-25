@@ -11,22 +11,21 @@ Bring your own firmware. The local Docker image includes the Android SDK. Sony f
 - Docker downloads and verifies the SDK and builds the frontend and ARM libraries. The client only needs a modern browser.
 - Internet access for the initial build and SDK download. Review the [Android SDK license](https://developer.android.com/studio/terms) before building the local image.
 
-Both Compose files use `/dev/dri/renderD128` by default. Before starting Docker, [check the render group](#gpu-acceleration-on-linux). On a CPU-only host set `XPERIA_RENDER_NODE=/dev/null` and `XPERIA_GPU=software` in `.env`.
+Before deploying, [check the render device and group](#gpu-acceleration-on-linux). Both Compose files default to `/dev/dri/renderD128` and group `992`.
 
 ## Deploy from GitHub Container Registry
 
-This option uses one Linux AMD64 image for every service. You only need [docker-compose.yml.example](docker-compose.yml.example) on the deployment host. No source checkout or local build is required.
-
-**For maintainers:** In GitHub Actions, select **Docker → Run workflow**, select the release branch and enable **Publish the Linux AMD64 image to GHCR**. After the checks pass, the workflow publishes `ghcr.io/owner/repository:latest` and a tag with the full commit SHA. Use lowercase names. Push and pull request checks alone do not publish images.
-
-**For deployment:** After reviewing and accepting the Android SDK terms, save the example in a new directory as `docker-compose.yml`. If the package is private, sign in with `docker login ghcr.io` using credentials with package read access. Replace `owner/repository` below with the actual GitHub repository path.
+After reviewing and accepting the Android SDK terms, download [docker-compose.yml.example](docker-compose.yml.example) into a new directory. Edit the GPU settings directly under `services.engine` in this file. No source checkout, local build or `.env` file is required. To pin a published version, append its commit SHA as a tag to `x-defaults.image`. If the package is private, sign in with `docker login ghcr.io` using credentials with package read access.
 
 ```bash
-export XPERIA_IMAGE=ghcr.io/owner/repository:latest
-docker compose up --wait
+docker compose -f docker-compose.yml.example up --wait
 ```
 
-Open [the emulator](http://127.0.0.1:8180/) from the host, or `http://<host-ip>:8180/` from other devices on the LAN. To keep the image selection across shell sessions, add `XPERIA_IMAGE=ghcr.io/owner/repository:latest` to `.env`. You can replace `latest` with a full commit SHA to pin a release.
+For other Compose commands in this guide, use `docker compose -f docker-compose.yml.example` in place of `docker compose` when keeping the example filename.
+
+Open [the emulator](http://127.0.0.1:8180/) from the host, or `http://<host-ip>:8180/` from other devices on the LAN.
+
+**For maintainers:** The Docker workflow publishes Linux AMD64 images tagged with `latest` and the full commit SHA after successful checks on pushes to `main`.
 
 The `init` service is a one-shot container that creates `data/`, `config/`, `Firmware/` and the shared microSD directory on the host, then chowns `data/` and the microSD directory to UID/GID 1000. This step is required because Docker creates missing bind-mount host directories as root, while the engine runs unprivileged as UID 1000. Without it, firmware uploads fail inside the engine with `[Errno 13] Permission denied`. If you reuse a directory tree that Docker previously created as root, `init` repairs the ownership on the next `docker compose up --wait`.
 
@@ -59,7 +58,7 @@ The engine runs as UID/GID 1000 and needs write access to `data/`. If `data/` wa
 
 ## Optional configuration
 
-Set any of these variables in `.env` next to `docker-compose.yml`. To apply changes, power off Android and run `docker compose down && docker compose up --wait`.
+The first three variables apply only to source builds with `docker-compose.yml`. Registry deployments use the [GPU settings in the example file](#gpu-acceleration-on-linux). The remaining variables are optional for both deployments and can be set in `.env` beside the Compose file. To apply changes, power off Android and run `docker compose down && docker compose up --wait`.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
@@ -101,21 +100,35 @@ Traffic flows through Goldfish's virtual Ethernet interface, emulator NAT, the n
 
 Both Compose files grant only the engine access to one DRM render node. The engine starts a private headless Weston compositor and Xwayland display. It does not mount the host desktop or X11 socket.
 
-Check the device and group before starting the services. If your GPU uses a different node or group, save the corresponding values in `.env` alongside the Compose file.
+### Registry deployment
+
+Check the numeric group ID (GID) for the GPU you want to use. The example below uses `renderD128`. If you select another device, use its path in both the command and the host side of the mapping.
 
 ```bash
-export XPERIA_RENDER_NODE=/dev/dri/renderD128
-export XPERIA_RENDER_GID=$(stat -c %g "$XPERIA_RENDER_NODE")
-export XPERIA_GPU=auto
+ls -l /dev/dri/renderD*
+stat -c %g /dev/dri/renderD128
 ```
 
-On hosts without a render device, use the following `.env` settings. Docker validates device paths before the engine can probe the GPU, so the software profile uses a harmless placeholder device.
+Edit only [docker-compose.yml.example](docker-compose.yml.example) under `services.engine`. Keep the rest of the service settings intact.
 
-```dotenv
-XPERIA_RENDER_NODE=/dev/null
-XPERIA_RENDER_GID=1000
-XPERIA_GPU=software
+```yaml
+    devices:
+      - "/dev/dri/renderD128:/dev/dri/renderD128:rw"
+    group_add:
+      - "992"
+    environment:
+      XPERIA_GPU: auto
 ```
+
+The left path selects the host GPU. Keep the right path fixed at `/dev/dri/renderD128` inside the container. Replace `992` with the number printed by `stat`. Linux distributions can assign different IDs to the same group name. `group_add` gives the unprivileged engine process that supplementary group so it can use the device's group permissions.
+
+On a CPU-only host, remove the `devices` and `group_add` blocks and set `XPERIA_GPU: software`. Docker checks device paths before starting the engine. After editing an existing deployment, power off Android and run `docker compose -f docker-compose.yml.example up -d --wait`.
+
+### Source builds
+
+For `docker-compose.yml`, set `XPERIA_RENDER_NODE`, `XPERIA_RENDER_GID` and `XPERIA_GPU` in `.env` if the defaults need changing. On CPU-only hosts use `XPERIA_RENDER_NODE=/dev/null`, `XPERIA_RENDER_GID=1000` and `XPERIA_GPU=software`.
+
+### Renderer selection
 
 In the web UI, open **Dispositivo → Hardware y almacenamiento → Motor gráfico**. The emulator saves your selection separately for each installation in `graphics.conf` alongside the virtual disks. Changing it during a session leaves playback and the current renderer untouched. Choose **Reiniciar para aplicar** or power the device off and back on. **En uso** identifies the active renderer. Unavailable modes are disabled. Automatic selection prefers Vulkan, then OpenGL, then software.
 

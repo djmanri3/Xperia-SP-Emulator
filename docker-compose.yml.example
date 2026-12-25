@@ -1,5 +1,4 @@
-# Set XPERIA_IMAGE to the image published by the Docker workflow.
-# Example: ghcr.io/owner/repository:latest
+# Edit the image under x-defaults and the GPU settings under engine here.
 name: xperia-sp
 
 x-defaults: &defaults
@@ -62,14 +61,15 @@ services:
   engine:
     <<: *app
     network_mode: service:uplink
-    # Match the host render group with stat -c %g /dev/dri/renderD128.
-    # Without a GPU, set XPERIA_RENDER_NODE=/dev/null and XPERIA_GPU=software.
+    # GPU setup: edit only the host path (left of the first colon).
+    # Set group_add to the numeric result of stat -c %g on that host path.
+    # CPU only: remove devices and group_add, then set XPERIA_GPU to software.
     devices:
-      - "${XPERIA_RENDER_NODE:-/dev/dri/renderD128}:/dev/dri/renderD128:rw"
+      - "/dev/dri/renderD128:/dev/dri/renderD128:rw"
     group_add:
-      - "${XPERIA_RENDER_GID:-992}"
+      - "992"
     environment:
-      XPERIA_GPU: "${XPERIA_GPU:-auto}"
+      XPERIA_GPU: auto  # auto, vulkan, opengl or software
       XPERIA_SDCARD: "${XPERIA_SDCARD_DIR:+enabled}"
       XPERIA_OFFLINE: "${XPERIA_OFFLINE:-false}"
     depends_on:

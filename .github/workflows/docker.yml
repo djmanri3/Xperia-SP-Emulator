@@ -14,11 +14,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: python3 -m unittest discover tests && docker compose config -q
-      - run: XPERIA_IMAGE=xperia-sp:ci docker compose -f docker-compose.yml.example config -q
-      - run: |
-          for file in docker-compose.yml docker-compose.yml.example; do
-            XPERIA_GPU=software XPERIA_RENDER_NODE=/dev/null docker compose -f "$file" config -q
-          done
+      - run: docker compose -f docker-compose.yml.example config -q
+      - run: XPERIA_GPU=software XPERIA_RENDER_NODE=/dev/null docker compose config -q
   build:
     needs: verify
     strategy:
