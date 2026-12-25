@@ -1,11 +1,13 @@
 import fcntl, os, subprocess as sp, platform, time, threading
 from pathlib import Path
 from adapt import adapt
+from graphics import emulator_env, selected
 
 SDK=Path('/sdk/api16')
 TOOLS=Path('/sdk/tools')
 ROOT=Path('/data')
 proc=None
+active_gpu=None
 lease=None
 current=None
 lock=threading.RLock()
@@ -19,7 +21,7 @@ def alive():
     return proc is not None and proc.poll() is None
 
 def launch(d,ram=1024):
-    global proc,current,lease
+    global proc,current,lease,active_gpu
     with lock:
         if alive(): raise ValueError('Ya hay una sesión activa')
         if platform.machine()!='x86_64' or not (TOOLS/'emulator64-arm').exists() or not (SDK/'kernel-qemu').exists():
@@ -36,10 +38,14 @@ def launch(d,ram=1024):
         adb('start-server')
         if not (d/'sd.img').exists():
             sp.run(['/usr/sbin/mkfs.fat','-C',d/'sd.img','524288'],check=True)
-        args=[TOOLS/'emulator64-arm','-sysdir',SDK,'-system',d/'bridge-system.img','-kernel',SDK/'kernel-qemu','-ramdisk',d/'gold.img','-data',d/'user.img','-initdata',SDK/'userdata.img','-sdcard',d/'sd.img','-dns-server','1.1.1.1,8.8.8.8','-netfast','-prop','wifi.interface=eth0','-fixed-scale','-no-audio','-no-snapshot','-gpu','swiftshader','-skin','720x1280','-memory',str(ram),'-partition-size','1600','-show-kernel','-prop','qemu.hw.mainkeys=0','-prop','qemu.sf.lcd_density=320','-prop','dalvik.vm.execution-mode=int:fast','-qemu','-cpu','cortex-a8']
+        mode=selected(d)
+        gpu='swiftshader' if mode=='software' else 'host'
+        args=[TOOLS/'emulator64-arm','-sysdir',SDK,'-system',d/'bridge-system.img','-kernel',SDK/'kernel-qemu','-ramdisk',d/'gold.img','-data',d/'user.img','-initdata',SDK/'userdata.img','-sdcard',d/'sd.img','-dns-server','1.1.1.1,8.8.8.8','-netfast','-prop','wifi.interface=eth0','-fixed-scale','-no-audio','-no-snapshot','-gpu',gpu,'-skin','720x1280','-memory',str(ram),'-partition-size','1600','-show-kernel','-prop','qemu.hw.mainkeys=0','-prop','qemu.sf.lcd_density=320','-prop','dalvik.vm.execution-mode=int:fast','-qemu','-cpu','cortex-a8']
         with (d/'boot.log').open('wb') as log:
-            proc=sp.Popen(args,cwd=SDK,stdout=log,stderr=sp.STDOUT,env={**os.environ,'QT_QPA_PLATFORM_PLUGIN_PATH':str(TOOLS/'lib64/qt/plugins/platforms'),'LD_LIBRARY_PATH':'/sdk/tools/lib64:/sdk/tools/lib64/qt/lib'})
+            proc=sp.Popen(args,cwd=SDK,stdout=log,stderr=sp.STDOUT,env={**os.environ,**emulator_env(mode),'QT_QPA_PLATFORM_PLUGIN_PATH':str(TOOLS/'lib64/qt/plugins/platforms'),'LD_LIBRARY_PATH':'/sdk/tools/lib64:/sdk/tools/lib64/qt/lib'})
 
+        active_gpu=mode
+        print('Graphics mode:', mode, flush=True)
         threading.Thread(target=power_policy,args=(proc,),daemon=True).start()
 
 def power_policy(instance):

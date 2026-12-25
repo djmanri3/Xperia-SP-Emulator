@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 
-export DISPLAY=:9
-Xvfb "$DISPLAY" -screen 0 1100x1600x24 -nolisten tcp &
+if [ "${1:-}" != display-ready ]; then exec python3 graphics.py; fi
 rm -f /ipc/engine.sock
 python3 bridge.py &
 python3 display.py &

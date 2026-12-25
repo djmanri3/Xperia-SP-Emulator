@@ -15,6 +15,10 @@ jobs:
           python-version: '3.13'
       - run: python3 -m unittest discover tests && docker compose config -q
       - run: XPERIA_IMAGE=xperia-sp:ci docker compose -f docker-compose.yml.example config -q
+      - run: |
+          for file in docker-compose.yml docker-compose.yml.example; do
+            XPERIA_GPU=software XPERIA_RENDER_NODE=/dev/null docker compose -f "$file" config -q
+          done
   build:
     needs: verify
     strategy:
@@ -36,6 +40,7 @@ jobs:
           tags: xperia-sp:ci
           load: true
       - run: docker run --rm --network none xperia-sp:ci python3 -c 'import web,worker,bridge,display'
+      - run: docker run --rm --network none -i xperia-sp:ci python3 - < tests/display_stream.py
       - run: docker build -f Dockerfile.network -t xperia-uplink:ci .
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

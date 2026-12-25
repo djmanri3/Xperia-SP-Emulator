@@ -4,6 +4,7 @@ from fastapi import FastAPI,Request,Response,HTTPException
 from starlette.concurrency import run_in_threadpool
 from firmware import prepare,GiB
 import engine as e
+import graphics
 from frame import capture
 from sound import Mixer
 
@@ -30,6 +31,7 @@ def status():
     items=[]
     for f in ROOT.glob('*/meta.json'):
         m=json.loads(f.read_text())
+        m['gpu']=graphics.preference(f.parent)
         m['saved']=(f.parent/'saved').is_dir()
         m['compatible']=m.get('android')=='4.1.2' and m.get('model') in ('C5302','C5303','C5306')
         items.append(m)
@@ -41,6 +43,7 @@ def status():
             if e.adb('shell','getprop','sys.boot_completed',timeout=2)=='1': state='En ejecución'
         except Exception: pass
     return dict(items=items,active=e.current.name if running else None,state=state,
+                gpuModes=graphics.modes(),activeGpu=e.active_gpu if running else None,
                 packets=mixer.packets,audible=time.monotonic()-mixer.last<3,
                 engine=(e.TOOLS/'emulator64-arm').exists() and (e.SDK/'kernel-qemu').exists() and e.platform.machine()=='x86_64')
 
@@ -93,6 +96,9 @@ def machine(body:dict):
     cmd=body['cmd']
     with e.lock:
         if e.alive() and d!=e.current: raise ValueError('Apaga primero la sesión activa')
+        if cmd=='graphics':
+            graphics.save_preference(d,body.get('mode'))
+            return {'ok':True}
         if cmd in ('stop','restart'): e.stop()
         if cmd in ('start','restart'):
             m=json.loads((d/'meta.json').read_text())

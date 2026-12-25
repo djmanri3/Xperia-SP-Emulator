@@ -11,6 +11,8 @@ Bring your own firmware. The local Docker image includes the Android SDK. Sony f
 - Docker downloads and verifies the SDK and builds the frontend and ARM libraries. The client only needs a modern browser.
 - Internet access for the initial build and SDK download. Review the [Android SDK license](https://developer.android.com/studio/terms) before building the local image.
 
+Both Compose files use `/dev/dri/renderD128` by default. Before starting Docker, [check the render group](#gpu-acceleration-on-linux). On a CPU-only host set `XPERIA_RENDER_NODE=/dev/null` and `XPERIA_GPU=software` in `.env`.
+
 ## Deploy from GitHub Container Registry
 
 This option uses one Linux AMD64 image for every service. You only need [docker-compose.yml.example](docker-compose.yml.example) on the deployment host. No source checkout or local build is required.
@@ -34,7 +36,7 @@ To update a registry deployment, power off Android, back up `data/`, then run `d
 
 ## Quick start from source
 
-After reviewing and accepting the Android SDK terms, run this command from the project root. No `.env` file is required.
+After reviewing and accepting the Android SDK terms, run this command from the project root. The default settings work without an `.env` file when the render node and group match your host.
 
 ```bash
 docker compose up --build --wait
@@ -61,6 +63,9 @@ Set any of these variables in `.env` next to `docker-compose.yml`. To apply chan
 
 | Variable | Default | Effect |
 | --- | --- | --- |
+| `XPERIA_GPU` | `auto` | Initial renderer preference. Accepts `auto`, `vulkan`, `opengl` or `software`. |
+| `XPERIA_RENDER_NODE` | `/dev/dri/renderD128` | Host render device passed only to the engine. |
+| `XPERIA_RENDER_GID` | `992` | Numeric group ID of the host render device. |
 | `XPERIA_CPUS` | `4` | Limits the engine's CPU quota. Lower it on hosts with fewer cores. |
 | `XPERIA_OFFLINE` | `false` | Set to `true` to block Internet access and disable DLNA. |
 | `XPERIA_SDCARD_DIR` | Unset | Set to a host directory such as `./microSD` to expose its files to Android in place of the virtual SD card. |
@@ -91,6 +96,53 @@ Traffic flows through Goldfish's virtual Ethernet interface, emulator NAT, the n
 - The policy permits public IPv4 web traffic on TCP 80/443 and DNS on UDP 53 to 1.1.1.1 and 8.8.8.8. It blocks private LAN ranges. Apps that need other protocols or networks that block these resolvers may have connectivity issues.
 - By default the registry deployment binds the web interface to all host interfaces on port 8180, without authentication: anyone reachable on the network can control the phone and upload files. Only do this on a trusted LAN, or set `XPERIA_WEB_BIND=127.0.0.1` in `.env` to restrict access to the host and `XPERIA_WEB_HOSTS=localhost,127.0.0.1` to accept only local Host headers. Keep ADB and the emulator console private. Android 4.1.2 is obsolete. Avoid sensitive data, personal accounts and untrusted APKs.
 - To disable Internet access, power off the phone, run `docker compose down`, then run `XPERIA_OFFLINE=true docker compose up --wait`. To persist this setting, put `XPERIA_OFFLINE=true` in a local `.env` file. Wi-Fi can remain associated without Internet access. To reconnect, remove the setting and run `docker compose down && docker compose up --wait`.
+
+## GPU acceleration on Linux
+
+Both Compose files grant only the engine access to one DRM render node. The engine starts a private headless Weston compositor and Xwayland display. It does not mount the host desktop or X11 socket.
+
+Check the device and group before starting the services. If your GPU uses a different node or group, save the corresponding values in `.env` alongside the Compose file.
+
+```bash
+export XPERIA_RENDER_NODE=/dev/dri/renderD128
+export XPERIA_RENDER_GID=$(stat -c %g "$XPERIA_RENDER_NODE")
+export XPERIA_GPU=auto
+```
+
+On hosts without a render device, use the following `.env` settings. Docker validates device paths before the engine can probe the GPU, so the software profile uses a harmless placeholder device.
+
+```dotenv
+XPERIA_RENDER_NODE=/dev/null
+XPERIA_RENDER_GID=1000
+XPERIA_GPU=software
+```
+
+In the web UI, open **Dispositivo → Hardware y almacenamiento → Motor gráfico**. The emulator saves your selection separately for each installation in `graphics.conf` alongside the virtual disks. Changing it during a session leaves playback and the current renderer untouched. Choose **Reiniciar para aplicar** or power the device off and back on. **En uso** identifies the active renderer. Unavailable modes are disabled. Automatic selection prefers Vulkan, then OpenGL, then software.
+
+`XPERIA_GPU` sets the initial preference and display setup. Keep `auto` to let the web UI use every supported renderer. Software selected in the UI uses CPU rendering on the existing private display.
+
+| XPERIA_GPU | Behavior |
+| --- | --- |
+| `software` | Xvfb with the original Goldfish software profile. |
+| `opengl` | Native Mesa OpenGL. A host GLX adapter uses unmapped windows for offscreen rendering to avoid missing read buffers on radeonsi. |
+| `vulkan` | Mesa Zink translates the emulator's OpenGL calls to Vulkan. Android still uses OpenGL ES. |
+| `auto` | Probe Zink, then native OpenGL, then fall back to software if display setup or both probes fail. |
+
+Explicit GPU profiles fail at startup if hardware acceleration cannot be verified. Automatic selection checks the host renderer before starting Android. It cannot detect later guest failures.
+
+With Android running, verify the guest renderer with `docker compose exec -T engine adb shell dumpsys SurfaceFlinger | grep '^GLES:'`. For a repeatable comparison, open the main Settings list at the top on a disposable instance, close browser clients, and run `docker compose exec -T engine python3 - < scripts/benchmark-gpu.py`. The script sends ten alternating scroll gestures, discards two warm-ups and reports medians for Android presentation rate, changed JPEG captures per second, engine CPU use (100% per core), and the 95th percentile of frame intervals. It requires cgroup v2. The capture thread wakes on XDamage events, scales the emulator surface with libyuv and compresses changed frames with TurboJPEG. Each client waits for the next update and skips stale frames when it falls behind. Static screens can show zero FPS. Network transport and browser decoding are outside this measurement.
+
+### Renderer comparison before the video optimization
+
+With the previous 20 FPS capture limit, one local run on a Radeon RX 6600 XT with Mesa 25.0.7, a four-core container quota, 1024 MiB guest RAM, a 720 × 1280 guest display and 450 × 800 JPEG capture produced the following medians. Each profile used separate copies of the user and SD disks. The guest system and ramdisk were mounted read-only. CPU includes the capture service and benchmark client.
+
+| Renderer | Android FPS | Changed captures/s | Engine CPU | Frame interval p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Software (llvmpipe) | 41.1 | 18.8 | 287% | 55.4 ms |
+| OpenGL (radeonsi) | 37.4 | 19.7 | 116% | 50.0 ms |
+| Vulkan (Zink on RADV) | 46.5 | 19.4 | 121% | 33.3 ms |
+
+Vulkan was fastest for Settings scrolling. One Vulkan boot stopped responding to ADB and required a guest restart before measurement. The cause was not established. These results do not predict performance in games or on other GPUs.
 
 ## Optional DLNA discovery for WALKMAN
 
@@ -161,8 +213,8 @@ After changes to the native adapters or ramdisk, move only `bridge-system.img` o
 
 ## Architecture and limitations
 
-- **Web** serves React, TypeScript and Vite through FastAPI and communicates with the engine over Unix sockets. If WebRTC cannot connect, video falls back to JPEG frames over WebSocket. Audio uses a dedicated WebSocket and Web Audio. Touch gestures go through the emulator console.
-- **Engine** runs the ARMv7 Goldfish emulator, Xvfb and ADB. `backend/adapt.py` uses debugfs on a copy of Sony's system partition. It adapts the SDK ramdisk, framework loading, graphics, audio and networking. The profile uses an emulated Cortex-A8, 512–1024 MiB RAM, a 720 × 1280 display and a 512 MiB SD card. OpenGL ES translation can run on Mesa software rendering. Performance depends on host CPU speed.
+- **Web** serves React, TypeScript and Vite through FastAPI and communicates with the engine over Unix sockets. If WebRTC cannot connect, video falls back to JPEG frames over WebSocket. The browser keeps two requests in flight to overlap decoding and delivery. It paints at most one frame per display refresh. Audio uses a dedicated WebSocket and Web Audio. Touch gestures go through the emulator console.
+- **Engine** runs the ARMv7 Goldfish emulator, a private X display and ADB. `backend/adapt.py` uses debugfs on a copy of Sony's system partition. It adapts the SDK ramdisk, framework loading, graphics, audio and networking. The profile uses an emulated Cortex-A8, 512–1024 MiB RAM, a 720 × 1280 display and a 512 MiB SD card. OpenGL ES translation can run on Mesa software rendering. Performance depends on host CPU speed.
 - **Native adapters** in `native/` handle graphics buffers, stereo PCM and the station protocol expected by [Android API 16 WifiNative](https://android.googlesource.com/platform/frameworks/base/+/android-4.1.2_r1/wifi/java/android/net/wifi/WifiNative.java). Deep kernel suspend is disabled to keep the SD card and ADB available while the screen is off.
 - **Compatibility** covers one running session at a time. Xperia Home, WALKMAN, Album and Movies opened on the tested C5303. C5302 and C5306 on 4.1.2 use the same experimental profile. Android 4.3 needs a separate boot profile. The original Adreno 320, camera, cellular modem, device-specific sensors and full 8 GB storage are not reproduced. The light bar follows the seven stock Sony themes. During active WALKMAN illumination it pulses with PCM levels and samples the cover tint from the portrait Now Playing screen. It retains the last tint for that audio session in the background and otherwise falls back to the theme. Some widgets, codecs and apps may fail.
 - **Development** uses Python 3.11+ for `python3 -m unittest discover tests` and Node 22 for `npm ci && npm run build`. GitHub Actions tests the `registry` target without the SDK on AMD64 and ARM64. The source deployment builds the final `local` target with the SDK. Booting Android requires the Linux AMD64 SDK executable.

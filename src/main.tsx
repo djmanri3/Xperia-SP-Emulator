@@ -5,8 +5,11 @@ import {Stream,request,ws} from './stream'
 import {Waves} from './Waves'
 import './style.css'
 
-type Item={id:string,name:string,model:string,android:string,build:string,region:string,sha256:string,saved:boolean,compatible:boolean,blocks:Record<string,number>}
-type Status={state:string,engine:boolean,items:Item[],active:string|null,packets:number}
+const gpuNames={auto:'Automático',vulkan:'Vulkan',opengl:'OpenGL',software:'Software (CPU)'}
+type Gpu=keyof typeof gpuNames
+type Renderer=Exclude<Gpu,'auto'>
+type Item={gpu:Gpu,id:string,name:string,model:string,android:string,build:string,region:string,sha256:string,saved:boolean,compatible:boolean,blocks:Record<string,number>}
+type Status={gpuModes?:Renderer[],activeGpu?:Renderer|null,state:string,engine:boolean,items:Item[],active:string|null,packets:number}
 const colors=['Negro','Blanco','Rojo']
 function App(){
  const [status,setStatus]=useState<Status>({state:'Conectando',engine:false,items:[],active:null,packets:0})
@@ -22,6 +25,8 @@ function App(){
  const fingers=useRef(new Map<number,number>())
  const item=status.items.find(x=>x.id===(status.active||selected))||status.items[0]
  const on=!!status.active
+ const nextGpu=item?.gpu==='auto'?status.gpuModes?.[0]:item?.gpu
+ const pendingGpu=on&&nextGpu!==status.activeGpu?nextGpu:undefined
  const error=(e:any)=>notify(e.message||String(e))
  async function refresh(){try{setStatus(await request('/api/status'))}catch{setStatus(s=>({...s,state:'Sin conexión'}))}}
  useEffect(()=>{refresh();const id=setInterval(refresh,3500);return()=>clearInterval(id)},[])
@@ -111,6 +116,12 @@ function App(){
   wait(label)
   try{await fn();await refresh()}catch(e){error(e)}finally{wait('')}
  }
+ function saveGpu(mode:string){
+  run('Guardando motor gráfico…',async()=>{
+   await request('/api/machine',{cmd:'graphics',id:item.id,mode})
+   notify('Motor gráfico guardado')
+  })
+ }
  function machine(cmd:string){
   if(['restore','reset','save'].includes(cmd)&&!confirm(({restore:'¿Sustituir los discos actuales por la copia?',reset:'¿Borrar todos los datos de usuario y la tarjeta virtual?',save:'¿Guardar los discos actuales y sustituir la copia anterior?'} as Record<string,string>)[cmd]))return
   run('Procesando…',async()=>{await request('/api/machine',{cmd,id:item.id,ram});open('');if(!['start','stop','restart'].includes(cmd))notify('Operación completada')})
@@ -185,7 +196,20 @@ function App(){
  {modal==='Detalles del firmware'&&<><p>{item.name}</p><p>{item.model} · {item.region} · {item.build}</p><p>SHA-256</p><code>{item.sha256}</code><p>Bloques SIN verificados</p>{Object.entries(item.blocks).map(([k,v])=><div className="row" key={k}><Check size={16}/>{k} · {v}</div>)}<p>El arranque usa una copia adaptada a Goldfish. El original se conserva intacto.</p></>}
  {modal==='Teclado y texto'&&<><p>F2 activa la pantalla. F3 vuelve atrás. Inicio abre Xperia Home. Re Pág y Av Pág ajustan el volumen.</p><form onSubmit={e=>{e.preventDefault();send({type:'text',text:String(new FormData(e.currentTarget).get('text'))});open('')}}><input name="text" required maxLength={160} placeholder="Pega o escribe texto básico" autoFocus/><button className="primary">Enviar a Android</button></form></>}
  {modal==='Hardware y almacenamiento'&&<>
- <p>Pantalla de 720 × 1280 · OpenGL ES · Mesa por software</p>
+ <p>Pantalla de 720 × 1280 · OpenGL ES</p>
+ {status.gpuModes&&<div className="graphics">
+ <label>Motor gráfico<select disabled={!!busy} value={item.gpu} onChange={e=>saveGpu(e.target.value)} aria-describedby="gpu-info">
+ {(Object.keys(gpuNames) as Gpu[]).map(mode=>{
+  const available=mode==='auto'||status.gpuModes?.includes(mode)
+  return <option key={mode} value={mode} disabled={!available}>{gpuNames[mode]}{!available?' · No disponible':''}</option>
+ })}
+ </select></label>
+ <small id="gpu-info">{status.activeGpu&&<>En uso · <strong>{gpuNames[status.activeGpu]}</strong></>}
+ {!on&&nextGpu&&<>Al encender · <strong>{gpuNames[nextGpu]}</strong></>}
+ {pendingGpu&&<> · Al reiniciar · <strong>{gpuNames[pendingGpu]}</strong></>}
+ </small>
+ {pendingGpu&&<button disabled={!!busy} onClick={()=>machine('restart')}><RotateCw size={15}/>Reiniciar para aplicar</button>}
+ </div>}
  <label>RAM al arrancar<select disabled={on} value={ram} onChange={e=>memory(+e.target.value)}>{[512,768,1024].map(n=><option key={n} value={n}>{n} MB</option>)}</select></label>
  <label>Fijar batería al {level} %<input type="range" disabled={!on} value={level} onChange={e=>setLevel(+e.target.value)}/><button disabled={!on} onClick={()=>send({type:'battery',level})}>Aplicar</button></label>
  <div className="actions">{[true,false].map(v=><button key={String(v)} disabled={!on} onClick={()=>send({type:'charge',on:v})}>{v?'Conectar carga':'Desconectar'}</button>)}</div>

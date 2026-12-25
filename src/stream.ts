@@ -68,15 +68,28 @@ export class Stream {
    this.video.style.visibility='hidden'
    this.video.srcObject=null
    const sock=this.frame=ws('/ws/frame')
-   sock.onopen=()=>sock.send('next')
-   sock.onmessage=async e=>{
-     if(e.data.size){
-      const img=await createImageBitmap(e.data)
-      this.canvas.getContext('2d')!.drawImage(img,0,0,450,800)
-      img.close()
-      this.count++
-     }
-     if(sock.readyState===1)sock.send('next')
+   // Keep two requests in flight so capture can overlap decoding and painting.
+   // Return each credit only after display, bounding the queue even in hidden tabs.
+   let presentation=Promise.resolve()
+   sock.onopen=()=>{sock.send('next');sock.send('next')}
+   sock.onmessage=e=>{
+     const next=()=>{if(!this.stopped&&sock.readyState===WebSocket.OPEN)sock.send('next')}
+     if(!e.data.size){next();return}
+     const decoded=createImageBitmap(e.data).catch(()=>null)
+     // Decode in parallel, but never overwrite two frames in one display refresh.
+     presentation=presentation.then(async()=>{
+       const img=await decoded
+       try{
+         if(!img)return
+         await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
+         if(this.stopped||this.frame!==sock)return
+         this.canvas.getContext('2d')!.drawImage(img,0,0,450,800)
+         this.count++
+       }finally{
+         img?.close()
+         next()
+       }
+     }).catch(()=>sock.close())
    }
    sock.onclose=()=>{if(!this.stopped)setTimeout(()=>{this.frame=undefined;this.fallback()},1100)}
  }

@@ -21,8 +21,8 @@ async def live(previous=None):
     until=time.monotonic()+1.3
     while time.monotonic()<until:
         try:
-            r=await fast.get('/frame')
-            if r.is_success and r.headers.get('x-stamp')!=previous: return r
+            r=await fast.get('/frame',params={'after':previous or ''})
+            if r.is_success: return r
         except httpx.HTTPError: break
         await asyncio.sleep(.025)
     return await client.get('/frame')
@@ -70,7 +70,7 @@ class Display(VideoStreamTrack):
                 frame.pts=int(time.monotonic()*90000)
                 frame.time_base=fractions.Fraction(1,90000)
                 return frame
-            await asyncio.sleep(.35)
+            if r.status_code!=204: await asyncio.sleep(.35)
         raise asyncio.CancelledError
 
 # Only one reader drains the Android mixer. Every listener receives each block.
