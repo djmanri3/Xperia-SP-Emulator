@@ -93,6 +93,17 @@ def watch_timer(instance):
         try: check_timer(instance)
         except (RuntimeError,OSError): pass
 
+def keep_display_awake():
+    # Goldfish boots on AC. Stay-on prevents sleep, but Android still dims
+    # the display after its normal timeout. API 16 has content, not settings.
+    adb('shell','svc','power','stayon','true',timeout=8)
+    try:
+        adb('shell','content insert --uri content://settings/system '
+            '--bind name:s:screen_off_timeout --bind value:i:2147483647',timeout=8)
+    except (RuntimeError,sp.TimeoutExpired) as exc:
+        # Keep audio, networking and storage setup independent of brightness.
+        print(f'Display timeout: {exc}',flush=True)
+
 def power_policy(instance,sdk):
     import runtime_audio
     legacy=sdk.name=='api16'
@@ -119,7 +130,7 @@ def power_policy(instance,sdk):
                     monitor=illumination.monitor if legacy else illumination.monitor18
                     threading.Thread(target=monitor,args=(instance,adb),daemon=True).start()
                     monitoring=True
-                adb('shell','svc','power','stayon','true',timeout=8)
+                keep_display_awake()
                 threading.Thread(target=runtime_audio.sony,args=(instance,adb),daemon=True).start()
                 if adb('shell','getprop','dhcp.eth0.result',timeout=3)!='ok':
                     adb('shell','svc','wifi','enable',timeout=12)

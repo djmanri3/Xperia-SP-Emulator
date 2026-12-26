@@ -46,6 +46,21 @@ class Profiles(unittest.TestCase):
             engine.check_timer(proc)
             proc.send_signal.assert_called_once()
 
+    @patch.object(engine,'adb')
+    def test_keep_awake_without_simulating_input(self, adb):
+        engine.keep_display_awake()
+        self.assertEqual([c.args for c in adb.call_args_list], [
+            ('shell','svc','power','stayon','true'),
+            ('shell','content insert --uri content://settings/system '
+             '--bind name:s:screen_off_timeout --bind value:i:2147483647'),
+        ])
+
+    @patch.object(engine,'adb')
+    def test_display_timeout_failure_does_not_block_boot(self, adb):
+        adb.side_effect=['',engine.sp.TimeoutExpired('content',8)]
+        engine.keep_display_awake()
+        self.assertEqual(adb.call_count,2)
+
     def test_cpu_and_sdk_are_independent(self):
         self.assertEqual(engine.cpu_args(engine.PROFILES['4.1.2']),['-cpu','cortex-a8'])
         self.assertEqual(engine.cpu_args(engine.PROFILES['4.3']),
