@@ -97,6 +97,14 @@ class Profiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             walkman.enhancement_position(xml.replace('enabled="true"','enabled="false"'))
 
+    def test_walkman_43_headphones(self):
+        normal=adapt.audio_policy18(False)
+        music=adapt.audio_policy18(True)
+        self.assertIn(b'devices AUDIO_DEVICE_OUT_SPEAKER|AUDIO_DEVICE_OUT_WIRED_HEADPHONE',music)
+        self.assertEqual(music.replace(b'|AUDIO_DEVICE_OUT_WIRED_HEADPHONE',b''),normal)
+        self.assertEqual(adapt.profile18_stamp(False),adapt.PROFILE18)
+        self.assertNotEqual(adapt.profile18_stamp(True),adapt.PROFILE18)
+
     def test_walkman_boot_is_opt_in(self):
         rc=b'on init\non boot\n# fusewrapped'
         self.assertNotIn(b'sp_walkman',self.build('api18',rc))

@@ -4,6 +4,20 @@ import json, os, re, io, zipfile, gzip, shutil, subprocess, tempfile, sys
 
 PROFILE18='wifi-wallpaper-pcm-v4'
 
+def profile18_stamp(walkman):
+    return PROFILE18+'-headphones-v1' if walkman else PROFILE18
+
+def audio_policy18(walkman):
+    policy=Path(__file__).with_name('audio_policy18.conf').read_bytes()
+    if not walkman:
+        return policy
+    # Keep system sounds on the speaker and expose headphones on the same mixer.
+    policy,count=re.subn(rb'(?m)^([ \t]+devices[ \t]+AUDIO_DEVICE_OUT_SPEAKER)$',
+                         rb'\1|AUDIO_DEVICE_OUT_WIRED_HEADPHONE',policy)
+    if count!=1:
+        raise ValueError('Salida de audio WALKMAN no disponible')
+    return policy
+
 def theme_images(apk):
     with zipfile.ZipFile(io.BytesIO(apk)) as theme:
         for target,resource in [('home','semc_theme_wallpaper.png'),('lock','semc_theme_lockscreen_wallpaper.png')]:
@@ -241,7 +255,8 @@ def adapt(d,sdk):
             if sdk.name=='api18':
                 # Sony direct and tunnel outputs require Qualcomm hardware.
                 # Route tracks through the stereo mixer implemented by Goldfish.
-                policy=Path(__file__).with_name('audio_policy18.conf')
+                policy=Path(t)/'audio_policy.conf'
+                policy.write_bytes(audio_policy18(walkman))
                 debug(out,'rm /etc/audio_policy.conf',True)
                 debug(out,f'write {policy} /etc/audio_policy.conf',True)
                 debug(out,'set_inode_field /etc/audio_policy.conf mode 0100644',True)
@@ -269,6 +284,6 @@ def adapt(d,sdk):
         debug(out,f'write {temp} /lib/libspwifi.so',True)
         if debug(out,'cat /lib/libspwifi.so')!=temp.read_bytes(): raise ValueError('Wi-Fi HAL')
     out.replace(d/'bridge-system.img')
-    if sdk.name=='api18': (d/'.profile18').write_text(PROFILE18)
+    if sdk.name=='api18': (d/'.profile18').write_text(profile18_stamp(walkman))
 
 if __name__=='__main__': adapt(Path(sys.argv[1]),Path(sys.argv[2]))

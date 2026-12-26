@@ -35,6 +35,8 @@ For older installations that lack a WALKMAN entry, you can still run `docker com
 
 Power off the current session, select **4.1.2 · 12.0.A.1.257 · WALKMAN** or **4.3 · 12.1.A.1.205 · WALKMAN** under **Firmware**, and press **Encender**. The copy has its own system image, user data and virtual SD card. A configured host microSD folder is still shared. The original installation stays intact.
 
+On C5303 build `12.1.A.1.205`, the WALKMAN profile connects virtual wired headphones at boot to preserve bass frequencies filtered by Sony’s phone speaker processing. The equalizer and Clear Bass settings remain unchanged.
+
 Under **Controles**, choose **Sound Enhancement** to open Sony’s equalizer and Clear Bass through WALKMAN. If ClearAudio+ disables manual controls, turn it off in the player settings first.
 
 The reduced image starts Sony Music directly, without Xperia Home, the setup wizard or bundled third-party apps. Android services still handle display, input, storage, audio and network access. Features that require removed apps, including DLNA and external sharing, are unavailable. This is a startup profile, not a kiosk lock.

@@ -1,6 +1,6 @@
 import json, signal, fcntl, os, subprocess as sp, platform, time, threading
 from pathlib import Path
-from adapt import adapt, PROFILE18
+from adapt import adapt, profile18_stamp
 from graphics import emulator_env, selected
 
 from firmware import PROFILES, profile
@@ -35,7 +35,8 @@ def launch(d,ram=1024):
     global proc,current,lease,active_gpu
     with lock:
         if alive(): raise ValueError('Ya hay una sesión activa')
-        sdk=profile(json.loads((d/'meta.json').read_text()))
+        meta=json.loads((d/'meta.json').read_text())
+        sdk=profile(meta)
         if not sdk: raise ValueError('No hay perfil de arranque para esta imagen')
         if platform.machine()!='x86_64' or not (TOOLS/'emulator64-arm').exists() or not ready(sdk):
             raise ValueError(f'Falta el motor Goldfish de Linux AMD64 o el SDK {sdk.name}')
@@ -47,7 +48,8 @@ def launch(d,ram=1024):
         for disk in ('user.img.lock','sd.img.lock'):
             (d/disk).unlink(missing_ok=True)
         stamp=d/'.profile18'
-        upgrade=sdk.name=='api18' and (not stamp.is_file() or stamp.read_text()!=PROFILE18)
+        expected=profile18_stamp(meta.get('variant')=='walkman')
+        upgrade=sdk.name=='api18' and (not stamp.is_file() or stamp.read_text()!=expected)
         if upgrade or not (d/'bridge-system.img').exists() or not (d/'gold.img').exists():
             adapt(d,sdk)
         current=d
