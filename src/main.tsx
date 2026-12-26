@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client'
 import {SlidersHorizontal,Power,RotateCw,Camera,Volume2,VolumeX,Volume1,Maximize,RotateCcw,Terminal,Upload,ChevronDown,ChevronRight,Smartphone,Cpu,FolderUp,Settings2,Keyboard,HardDrive,ArrowLeft,House,PanelsTopLeft,X,Activity,Monitor,Save,ArchiveRestore,Trash2,Check,Command,Frame} from 'lucide-react'
 import {Stream,request,ws} from './stream'
 import {Waves} from './Waves'
+import {bindWheel} from './wheel'
 import './style.css'
 
 const gpuNames={auto:'Automático',vulkan:'Vulkan',opengl:'OpenGL',software:'Software (CPU)'}
@@ -46,6 +47,7 @@ function App(){
  const video=useRef<HTMLVideoElement>(null),canvas=useRef<HTMLCanvasElement>(null),stage=useRef<HTMLElement>(null)
  const stream=useRef<Stream|null>(null),touch=useRef<WebSocket|null>(null),control=useRef<WebSocket|null>(null)
  const led=useRef<HTMLDivElement>(null)
+ const screen=useRef<HTMLDivElement>(null)
  const fingers=useRef(new Map<number,number>())
  const item=status.items.find(x=>x.id===(status.active||selected))||status.items[0]
  const on=!!status.active
@@ -128,6 +130,9 @@ function App(){
   }
   window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler)
  },[on,modal])
+ useEffect(()=>{
+  if(on && screen.current)return bindWheel(screen.current,angle,()=>fingers.current.size?null:touch.current)
+ },[status.active,angle])
  function pointer(e:PointerEvent<HTMLDivElement>,phase:string){
   if(!on)return
   e.preventDefault()
@@ -195,7 +200,7 @@ function App(){
  <div className="space">
  <div className={'phone '+color}>
  <div className="glass"><div className="ear"/><div className="lens"/><div className="sony">SONY</div>
- <div className="screen" onContextMenu={e=>e.preventDefault()} onPointerDown={e=>pointer(e,'down')} onPointerMove={e=>pointer(e,'move')} onPointerUp={e=>pointer(e,'up')} onPointerCancel={e=>pointer(e,'up')} onLostPointerCapture={e=>pointer(e,'up')}>
+ <div className="screen" ref={screen} onContextMenu={e=>e.preventDefault()} onPointerDown={e=>pointer(e,'down')} onPointerMove={e=>pointer(e,'move')} onPointerUp={e=>pointer(e,'up')} onPointerCancel={e=>pointer(e,'up')} onLostPointerCapture={e=>pointer(e,'up')}>
  <canvas width="450" height="800" ref={canvas}/><video muted playsInline autoPlay ref={video}/>
  </div><div className="mic"/></div><div className={'led '+(on?'lit':'')} ref={led}/>
  {[[24,'Subir volumen'],[25,'Bajar volumen'],[26,'Activar o suspender'],[27,'Cámara']].map(([n,title])=><button key={n} className={'physical k'+n} aria-label={String(title)} title={String(title)} onClick={()=>key(+n)} disabled={!on}/>)}
