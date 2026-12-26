@@ -104,7 +104,7 @@ async def lights(sock:WebSocket):
     q=None
     try:
         while True:
-            color,music,track=illumination.current()
+            color,music,track,pulse=illumination.light_state()
             if music and q is None:
                 q=subscribe_pcm(4)
             elif not music and q is not None:
@@ -116,7 +116,7 @@ async def lights(sock:WebSocket):
                     level=max(level,illumination.intensity(q.get_nowait()))
             cover=artwork.cover_path(track)
             url='/api/artwork/'+cover.name if track and cover.is_file() else ''
-            await sock.send_json([color,music,round(level,3),track,url])
+            await sock.send_json([color,music,round(level,3),track,url,pulse])
             await asyncio.sleep(.06 if music else .3)
     except (WebSocketDisconnect,OSError):
         pass

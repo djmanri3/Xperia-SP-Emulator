@@ -1,4 +1,4 @@
-"""Read the Sony light owner and runtime skin without touching the guest."""
+"""Bridge Sony illumination to the browser on API 16 and API 18."""
 import io
 import json
 from statistics import median
@@ -54,7 +54,7 @@ def now_playing(dump):
     the player is paused (the ticker is cleared) or None once the notification
     is gone (the player was closed)."""
     seen = False
-    for block in dump.split('NotificationRecord{')[1:]:
+    for block in re.split(r'NotificationRecord[{(]', dump)[1:]:
         head, _, body = block.partition('\n')
         if 'pkg=com.sonyericsson.music' not in head: continue
         seen = True
@@ -77,6 +77,62 @@ def read_guest(adb):
     dump = adb('shell', 'ps; dumpsys media.audio_flinger; dumpsys window windows', timeout=2)
     visible = bool(re.search(r'mCurrentFocus=Window\{[^\n]* com\.sonyericsson\.music/com\.sonyericsson\.music\.MusicActivity\s', dump))
     return color, active_sessions(dump, dump), visible, now_playing(adb('shell', 'dumpsys notification', timeout=2))
+
+
+# API 18's SemcIllumination writes each channel through libLightsJni. The
+# adapter stores the most recent command per channel in the guest's tmpfs.
+# FLAG_RECEIVER_FOREGROUND avoids waiting behind the full ROM's boot queue.
+THEME_REFRESH = ('am broadcast -f 0x10000000 -a com.sonyericsson.theme.intent.action.SKIN_PACKAGE_CHANGED '
+                 '-n com.sonyericsson.illumination.service/.IlluminationReceiver')
+LED_QUERY = 'cat /dev/sp-lights/* 2>/dev/null'
+LED_RECORD = re.compile(r'^LED ([1-7]) ([0-9a-f]{8}) ([01]) (\d+) (\d+) (\d+\.\d+)\r?$', re.M)
+
+
+def sony_light(dump):
+    # The physical bar is shared. A notification pattern takes priority over
+    # music, followed by transient button colors and the persistent theme.
+    active = []
+    for channel, argb, mode, on, off, stamp in LED_RECORD.findall(dump):
+        if not int(argb, 16):
+            continue
+        priority = {'3': 0, '1': 1, '2': 1, '7': 2}.get(channel, 3)
+        pulse = None
+        if mode == '1' and int(on) and int(off):
+            pulse = [int(on), int(off), stamp]
+        active.append((priority, float(stamp), channel, '#'+argb[2:], pulse))
+    if not active:
+        return None, False, None
+    _, _, channel, color, pulse = max(active, key=lambda command: command[:2])
+    return color, channel == '7', pulse
+
+
+def publish(color, music, track, pulse=None):
+    tmp = STATE.with_suffix('.tmp')
+    tmp.write_text(json.dumps([time.monotonic(), color, music, track or '', pulse]))
+    tmp.replace(STATE)
+
+
+def monitor18(instance, adb):
+    # The initial-boot receiver disables itself after the first installation.
+    # Ask Sony to resolve the current theme again after each cold boot.
+    try:
+        adb('shell', THEME_REFRESH, timeout=8)
+    except (RuntimeError, OSError, TimeoutExpired):
+        pass
+    track = ''
+    while instance.poll() is None:
+        try:
+            dump = adb('shell', LED_QUERY, timeout=3)
+            color, music, pulse = sony_light(dump)
+            if music or track:
+                now = now_playing(adb('shell', 'dumpsys notification', timeout=2))
+                track = (now or track) if now is not None else ''
+            if instance.poll() is not None:
+                return
+            publish(color, music, track, pulse)
+        except (RuntimeError, OSError, TimeoutExpired):
+            pass
+        time.sleep(.25)
 
 
 def monitor(instance, adb):
@@ -102,23 +158,25 @@ def watch(instance, adb, client):
             color = tint or color
             if instance.poll() is not None:
                 return
-            tmp = STATE.with_suffix('.tmp')
-            tmp.write_text(json.dumps([time.monotonic(), color, music, track or '']))
-            tmp.replace(STATE)
+            publish(color, music, track)
         except (RuntimeError, OSError, TimeoutExpired):
             pass  # The reader expires old values when Android goes offline.
         time.sleep(.65)
 
 
-def current():
+def light_state():
     try:
         data = json.loads(STATE.read_text())
         if 0 <= time.monotonic() - data[0] < 2.5:
             # Older state files predate the track field.
-            return data[1], data[2], data[3] if len(data) > 3 else ''
+            return data[1], data[2], data[3] if len(data) > 3 else '', data[4] if len(data) > 4 else None
     except (OSError, ValueError, IndexError, TypeError):
         pass
-    return None, False, ''
+    return None, False, '', None
+
+
+def current():
+    return light_state()[:3]
 
 
 def intensity(blocks):

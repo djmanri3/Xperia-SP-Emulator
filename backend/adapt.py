@@ -2,7 +2,7 @@
 from pathlib import Path
 import json, os, re, io, zipfile, gzip, shutil, subprocess, tempfile, sys
 
-PROFILE18='wifi-wallpaper-pcm-headphones-v5'
+PROFILE18='wifi-wallpaper-pcm-headphones-lights-v7'
 
 def theme_images(apk):
     with zipfile.ZipFile(io.BytesIO(apk)) as theme:
@@ -17,6 +17,7 @@ def storage18(body):
     start=body.index(b'on init\n')
     end=body.index(b'on boot\n',start)
     return body[:start]+b'''on init
+    mkdir /dev/sp-lights 0755 system system
     mkdir /mnt/shell/emulated 0700 shell shell
     mkdir /storage/emulated 0555 root root
     mkdir /storage/emulated/legacy 0555 root root
@@ -148,7 +149,7 @@ FusedLocation InputDevices MediaProvider MusicFX SemcIllumination SemcMusic
 SettingsProvider Shell SoundEnhancement SystemUI UserDictionaryProvider textinput-tng
 """.split())
 
-def trim_walkman(img):
+def trim_walkman(img, api18=False):
     # Sony also installs bundled third-party apps into /data on first boot.
     def apps():
         paths=set()
@@ -166,6 +167,9 @@ def trim_walkman(img):
     if '/app/SemcMusic.apk' not in names:
         raise ValueError('Falta WALKMAN en el firmware')
     keep={f'/app/{name}.{ext}' for name in WALKMAN_APPS for ext in ('apk','odex')}
+    if api18:
+        # WALKMAN checks Sony's music_beat provider before requesting audio LEDs.
+        keep.update('/app/SemcIlluminationSetting.'+ext for ext in ('apk','odex'))
     commands=''.join(f'rm {path}\n' for path in sorted(names-keep))
     subprocess.run(['/usr/sbin/debugfs','-w','-f','-',img],input=commands.encode(),
                    capture_output=True,check=True,timeout=60)
@@ -203,13 +207,15 @@ def adapt(d,sdk):
         components=['bin/debuggerd','bin/qemud','bin/qemu-props','etc/init.goldfish.sh','lib/hw/lights.goldfish.so','lib/hw/sensors.goldfish.so']
         files=[]
         if sdk.name=='api18':
+            # libLightsJni opens Sony-specific LED channels through the lights HAL.
+            files.append(('lib/hw/lights.goldfish.so',Path(__file__).with_name('lights.so').read_bytes()))
             theme=debug(out,'cat /app/BlackThemeBlueAccent.apk')
             files+=[('etc/sp-wallpaper.sh',Path(__file__).with_name('wallpaper.sh').read_bytes()),
                    ('etc/sp-control.sh',Path(__file__).with_name('control-link.sh').read_bytes())]
             if theme:
                 files.extend(theme_images(theme))
         if walkman:
-            trim_walkman(out)
+            trim_walkman(out, sdk.name=='api18')
             files.append(('etc/sp-walkman.sh',Path(__file__).with_name('walkman.sh').read_bytes()))
         for name,data in files:
             temp.write_bytes(data)
@@ -227,6 +233,8 @@ def adapt(d,sdk):
         for file in components:
             debug(sdk/'system.img',f'dump /{file} {temp}')
             if not temp.exists(): raise ValueError(file)
+            if sdk.name=='api18' and file=='lib/hw/lights.goldfish.so':
+                file='lib/hw/lights.sdk.so'
             debug(out,f'write {temp} /{file}',True)
             debug(out,f'set_inode_field /{file} mode 0100755',True)
             temp.unlink()

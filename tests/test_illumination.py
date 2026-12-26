@@ -37,6 +37,34 @@ class LightTests(unittest.TestCase):
         self.assertIsNone(now_playing('Current Notification List:\n  (nothing)\n'))
         self.assertIsNone(now_playing(NOTIFY.replace('com.sonyericsson.music', 'com.other')))
 
+    def test_api18_channels(self):
+        read = illumination.sony_light
+        theme = 'LED 3 ff006cff 0 0 0 1.0\r\n'
+        button = 'LED 2 0022bb44 0 0 0 2.0\r\n'
+        music = 'LED 7 ffd773ff 0 0 0 3.0\r\n'
+        pulse = 'LED 4 00ff0000 1 400 600 4.0\r\n'
+        self.assertEqual(read('LED 7 invalid'), (None, False, None))
+        self.assertEqual(read(theme + button.replace('0022bb44','00000000')), ('#006cff', False, None))
+        self.assertEqual(read(button + theme), ('#22bb44', False, None))
+        self.assertEqual(read(music + button + theme), ('#d773ff', True, None))
+        self.assertEqual(read(pulse + music + theme), ('#ff0000', False, [400, 600, '4.0']))
+        self.assertEqual(now_playing(NOTIFY.replace('NotificationRecord{', 'NotificationRecord(0x')),
+                         'Rihanna - Where Have You Been?')
+
+    @patch.object(illumination.time, 'sleep')
+    @patch.object(illumination, 'publish')
+    def test_api18_monitor(self, publish, sleep):
+        instance = Mock()
+        instance.poll.side_effect = [None, None, None, None, 0]
+        adb = Mock(side_effect=['Broadcast completed', 'LED 7 ffd773ff 0 0 0 3.0', NOTIFY,
+                                'LED 3 ff006cff 0 0 0 1.0', ''])
+        illumination.monitor18(instance, adb)
+        self.assertIn('com.sonyericsson.illumination.service/.IlluminationReceiver',
+                      adb.call_args_list[0].args[1])
+        self.assertEqual([call.args for call in publish.call_args_list], [
+            ('#d773ff', True, 'Rihanna - Where Have You Been?', None),
+            ('#006cff', False, '', None)])
+
     def test_current_state(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / 'illumination.json'
@@ -46,6 +74,8 @@ class LightTests(unittest.TestCase):
                 self.assertEqual(current(), ('#00aeff', True, 'A - B'))
                 path.write_text(json.dumps([time.monotonic(), '#00aeff', False]))  # Legacy.
                 self.assertEqual(current(), ('#00aeff', False, ''))
+                illumination.publish('#22bb44', False, '', [400, 600, '4.0'])
+                self.assertEqual(illumination.light_state(), ('#22bb44', False, '', [400, 600, '4.0']))
                 path.write_text(json.dumps([time.monotonic() - 10, '#00aeff', True, 'A - B']))
                 self.assertEqual(current(), (None, False, ''))  # Stale.
 

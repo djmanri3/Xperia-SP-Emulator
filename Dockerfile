@@ -20,7 +20,7 @@ FROM base AS runtime
 ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1
 COPY backend .
 COPY --from=hal /audio.so /audio18.so ./
-COPY --from=hal /gralloc.so .
+COPY --from=hal /gralloc.so /lights.so .
 COPY --from=hal /glx.so .
 COPY --from=hal /capture.so .
 COPY --from=hal /libspwifi.so .

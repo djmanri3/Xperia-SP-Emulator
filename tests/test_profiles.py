@@ -112,6 +112,8 @@ class Profiles(unittest.TestCase):
 
     def test_walkman_boot_is_opt_in(self):
         rc=b'on init\non boot\n# fusewrapped'
+        self.assertIn(b'mkdir /dev/sp-lights 0755 system system',self.build('api18',rc))
+        self.assertNotIn(b'/dev/sp-lights',self.build('api16',rc))
         self.assertNotIn(b'sp_walkman',self.build('api18',rc))
         self.assertIn(b'start sp_walkman',self.build('api18',rc,True))
         self.assertNotIn(b'sp_walkman',self.build('api16',rc))

@@ -64,14 +64,23 @@ function App(){
    socket.onmessage=e=>notify(e.data)
    socket.onclose=()=>{if(!done)setTimeout(()=>connect(ref,url),850)}
   }
-  let lights:WebSocket
+  let lights:WebSocket,flash:Animation|undefined,flashId:string|undefined
   const illuminate=()=>{
    if(done)return
    lights=ws('/ws/illumination')
    lights.onmessage=e=>{
     if(done||!led.current)return
-    const [color,music,level,track,cover]=JSON.parse(e.data)
+    const [color,music,level,track,cover,pulse]=JSON.parse(e.data)
     const bar=led.current
+    if(flashId!==pulse?.[2]){
+     flash?.cancel()
+     flashId=pulse?.[2]
+     if(pulse){
+      const [lit,dark]=pulse
+      flash=bar.animate([{opacity:.85,easing:'steps(1,end)'},{opacity:.12,offset:lit/(lit+dark)},{opacity:.12}],
+       {duration:lit+dark,iterations:Infinity})
+     }
+    }
     bar.style.color=color||'#006cff'
     bar.dataset.mode=music?'walkman':'theme'
     bar.style.opacity=String(music?.36+.64*level:.68)
@@ -80,6 +89,7 @@ function App(){
    }
    lights.onclose=()=>{
     if(done)return
+    flash?.cancel();flashId=undefined
     led.current?.removeAttribute('style')
     led.current?.removeAttribute('data-mode')
     setTimeout(illuminate,850)
@@ -101,7 +111,7 @@ function App(){
   const s=stream.current=new Stream(video.current!,canvas.current!,(mode,fps,peak)=>report({mode,fps,peak}))
   mute(true)
   s.sound(true).catch(()=>{s.sound(false);mute(false);notify('No se pudo iniciar el audio. Comprueba la configuración de audio del navegador.')})
-  return()=>{done=true;lights.close();setMediaKeys(false);led.current?.removeAttribute("style");led.current?.removeAttribute("data-mode");touch.current?.close();control.current?.close();s.close();mute(false);report({mode:'',fps:0,peak:0})}
+  return()=>{done=true;flash?.cancel();lights.close();setMediaKeys(false);led.current?.removeAttribute("style");led.current?.removeAttribute("data-mode");touch.current?.close();control.current?.close();s.close();mute(false);report({mode:'',fps:0,peak:0})}
  },[status.active])
  function send(x:object){
   if(control.current?.readyState===1)control.current.send(JSON.stringify(x))

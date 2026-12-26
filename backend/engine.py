@@ -98,6 +98,7 @@ def power_policy(instance,sdk):
     legacy=sdk.name=='api16'
     initialized=not legacy
     mounted=False
+    monitoring=False
     while instance.poll() is None:
         time.sleep(4)
         try:
@@ -114,7 +115,10 @@ def power_policy(instance,sdk):
                 except Exception as exc: print(f'microSD mount: {exc}',flush=True)
             if adb('shell','getprop','sys.boot_completed',timeout=3)=='1':
                 import illumination
-                threading.Thread(target=illumination.monitor,args=(instance,adb),daemon=True).start()
+                if not monitoring:
+                    monitor=illumination.monitor if legacy else illumination.monitor18
+                    threading.Thread(target=monitor,args=(instance,adb),daemon=True).start()
+                    monitoring=True
                 adb('shell','svc','power','stayon','true',timeout=8)
                 threading.Thread(target=runtime_audio.sony,args=(instance,adb),daemon=True).start()
                 if adb('shell','getprop','dhcp.eth0.result',timeout=3)!='ok':
