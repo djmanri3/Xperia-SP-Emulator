@@ -2,6 +2,8 @@
 
 Run Sony's Android system and applications on a local Linux server and control the phone from a browser. The browser displays frames from an ARM emulator. The emulator selects a boot profile from the Xperia SP firmware you import.
 
+[Technical documentation by component](docs/README.md)
+
 ## Tested Sony Xperia SP firmware
 
 Both of these **C5303** firmware builds passed the boot test. The emulator creates a separate system image for each installation and leaves the original FTF and extracted `system.img` unchanged.
@@ -245,13 +247,13 @@ docker compose exec -T engine adb reconnect
 
 On C5303 builds `12.0.A.1.257` and `12.1.A.1.205`, both the standard and WALKMAN profiles connect virtual wired headphones at boot. This preserves bass frequencies filtered by Sony’s phone speaker processing and keeps the existing equalizer and Clear Bass settings.
 
-Audio is enabled by default. On localhost or HTTPS the audio uses an AudioWorklet; over plain http on the LAN (where browsers hide AudioWorklet) it automatically falls back to a ScriptProcessorNode. The web service fans out stereo PCM over a dedicated WebSocket to each listening tab. A 220 ms buffer and pitch-preserving time stretching (WSOLA) compensate for irregular packet delivery and a slow guest clock. Playback can be slower than the original tempo when Android runs below real time. Open **Consola** to check buffer duration, underruns since activation and playback speed. An underrun counter of zero measures buffer continuity, not sound quality.
+Audio is enabled by default. On localhost or HTTPS the audio uses an AudioWorklet; over plain http on the LAN (where browsers hide AudioWorklet) it automatically falls back to a ScriptProcessorNode. The web service fans out stereo PCM over a dedicated WebSocket to each listening tab. Each stream buffers up to 11,264 frames (about 255 ms at 44.1 kHz) before starting playback, with an earlier start for short sounds. The player consumes one source frame per output frame. A slow guest can cause gaps. Open **Consola** to check buffer duration, underruns since activation and playback speed. An underrun counter of zero measures buffer continuity, not sound quality.
 
 The engine defaults to a four-CPU quota. Set `XPERIA_CPUS` in `.env` before recreating the containers to change it. Run `node tests/pcm.cjs` to test the audio timing logic with silent blocks.
 
 ## Media controls
 
-While WALKMAN plays, the frontend publishes the title, artist and playback state through the Media Session API. Supported browsers can show play, pause, previous, next and stop controls. Click or tap the page once if the browser blocks autoplay. The engine reads the WALKMAN notification about every 0.65 seconds and keeps the last title while paused. A background worker matches the artist and title against Android MediaStore and publishes the current album's cached JPEG to the browser. Missing or ambiguous matches show no artwork. No external cover service is used. Muting the emulator or closing WALKMAN releases the session.
+While WALKMAN plays, the frontend publishes the title, artist and playback state through the Media Session API. Supported browsers can show play, pause, previous, next and stop controls. Click or tap the page once if the browser blocks autoplay. The engine reads the WALKMAN notification and keeps the last title while a paused notification remains visible. A background worker matches the artist and title against Android MediaStore and publishes the current album's cached JPEG to the browser. Missing or ambiguous matches show no artwork. No external cover service is used. Muting the emulator or closing WALKMAN releases the session.
 
 Web Audio sends the PCM mix directly to the speakers. Chromium did not expose system controls for a MediaStream-backed audio element in testing. A separate looping silent WAV maintains the media session during playback without adding a second copy of the guest audio. The live stream has no seekable timeline.
 
