@@ -1,12 +1,22 @@
+import type {Size} from './resolution'
+
+// Android centers the logical display inside the fixed Goldfish input surface.
+export function physicalPoint([width,height]:Size,u:number,v:number){
+ const scale=Math.min(720/width,1280/height)
+ const x=Math.round(360+(u-.5)*scale*width)
+ const y=Math.round(640+(v-.5)*scale*height)
+ return {x,y}
+}
+
 // Android receives one continuous drag per burst of wheel events.
-export function bindWheel(screen:HTMLElement, rotated:boolean, available:()=>WebSocket|null){
- const height=rotated?720:1280
+export function bindWheel(screen:HTMLElement, rotated:boolean, available:()=>WebSocket|null,size:Size=[720,1280]){
+ const height=rotated?size[0]:size[1]
  let socket:WebSocket|null=null
  let across=0, position=0, pending=0, timer=0
  function send(phase:'down'|'move'|'up'){
   if(socket?.readyState!==1)return
-  const x=Math.round(rotated?720-position:across)
-  const y=Math.round(rotated?across:position)
+  const along=position/height
+  const {x,y}=physicalPoint(size,rotated?1-along:across,rotated?across:along)
   socket.send(JSON.stringify({slot:0,x,y,phase}))
  }
  function release(){
@@ -46,7 +56,7 @@ export function bindWheel(screen:HTMLElement, rotated:boolean, available:()=>Web
    // Cross Android’s touch slop even on a single small wheel tick.
    distance=Math.sign(distance)*Math.max(32,Math.abs(distance))
    socket=next
-   across=(e.clientX-rect.left)/rect.width*(rotated?1280:720)
+   across=(e.clientX-rect.left)/rect.width
    const start=(e.clientY-rect.top)/rect.height*height
    position=Math.max(32,32+distance,Math.min(start,height-32,height-32+distance))
    send('down')

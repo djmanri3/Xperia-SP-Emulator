@@ -51,3 +51,11 @@ test('ignores zoom, disconnected input and tiny movements',()=>{
  close()
  assert.deepEqual(events,[])
 })
+
+test('logical Android corners map to the centered physical viewport',()=>{
+ const {physicalPoint}=wheelModule
+ assert.deepEqual({...physicalPoint([1280,720],0,0)},{x:0,y:438})
+ assert.deepEqual({...physicalPoint([1280,720],1,1)},{x:720,y:843})
+ assert.deepEqual({...physicalPoint([640,1600],0,0)},{x:104,y:0})
+ assert.deepEqual({...physicalPoint([1440,810],.5,.5)},{x:360,y:640})
+})

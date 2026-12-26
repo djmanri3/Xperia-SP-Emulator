@@ -1,9 +1,10 @@
-import {useEffect,useRef,useState,PointerEvent} from 'react'
+import {useCallback,useEffect,useRef,useState,PointerEvent} from 'react'
 import {createRoot} from 'react-dom/client'
-import {SlidersHorizontal,Power,RotateCw,Camera,Volume2,VolumeX,Volume1,Maximize,RotateCcw,Terminal,Upload,ChevronDown,ChevronRight,Smartphone,Cpu,FolderUp,Settings2,Keyboard,HardDrive,ArrowLeft,House,PanelsTopLeft,X,Activity,Monitor,Save,ArchiveRestore,Trash2,Check,Command,Frame} from 'lucide-react'
+import {SlidersHorizontal,Power,RotateCw,Camera,Volume2,VolumeX,Volume1,Maximize,RotateCcw,Scaling,Shrink,Terminal,Upload,ChevronDown,ChevronRight,Smartphone,Cpu,FolderUp,Settings2,Keyboard,HardDrive,ArrowLeft,House,PanelsTopLeft,X,Activity,Monitor,Save,ArchiveRestore,Trash2,Check,Command,Frame} from 'lucide-react'
 import {Stream,request,ws} from './stream'
 import {Waves} from './Waves'
-import {bindWheel} from './wheel'
+import {bindWheel,physicalPoint} from './wheel'
+import {useResolution,nativeSize} from './resolution'
 import './style.css'
 
 const gpuNames={auto:'Automático',vulkan:'Vulkan',opengl:'OpenGL',software:'Software (CPU)'}
@@ -42,6 +43,7 @@ function App(){
  const [modal,open]=useState(''),[busy,wait]=useState(''),[message,notify]=useState(''),[logs,log]=useState('')
  const [angle,turn]=useState(false),[ram,memory]=useState(1024),[sound,mute]=useState(true)
  const [menu,setMenu]=useState(localStorage.menu!=='0'),[bare,toggleBare]=useState(false)
+ const [fit,setFit]=useState(false)
  const toggleMenu=()=>{localStorage.menu=menu?'0':'1';setMenu(!menu)}
  const [stats,report]=useState({mode:'',fps:0,peak:0}),[level,setLevel]=useState(50)
  const video=useRef<HTMLVideoElement>(null),canvas=useRef<HTMLCanvasElement>(null),stage=useRef<HTMLElement>(null)
@@ -51,6 +53,15 @@ function App(){
  const fingers=useRef(new Map<number,number>())
  const item=status.items.find(x=>x.id===(status.active||selected))||status.items[0]
  const on=!!status.active
+ const fitError=useCallback((reason:string)=>{setFit(false);notify(reason)},[])
+ const size=useResolution(stage,fit&&status.state==='En ejecución'?status.active:null,angle,fitError)
+ const [width,height]=size
+ const ratio=width/height
+ const fitStyle=fit&&size!==nativeSize?{
+  width:angle?`min(100cqh, ${100*ratio}cqw)`:`min(100cqw, ${100*ratio}cqh)`,
+  aspectRatio:String(ratio)
+ }:undefined
+ const zoom=fitStyle?{transform:`scale(${Math.max(1,720/1280/ratio)},${Math.max(1,1280/720*ratio)})`}:undefined
  const nextGpu=item?.gpu==='auto'?status.gpuModes?.[0]:item?.gpu
  const pendingGpu=on&&nextGpu!==status.activeGpu?nextGpu:undefined
  const error=(e:any)=>notify(e.message||String(e))
@@ -122,7 +133,11 @@ function App(){
  const key=(code:number)=>send({type:'key',code})
  useEffect(()=>{
   const handler=(e:KeyboardEvent)=>{
-   if(e.key==='Escape'){open('');return}
+   if(e.key==='Escape'){
+    if(modal)open('')
+    else if(!document.fullscreenElement)setFit(false)
+    return
+   }
    if(modal||!on||e.altKey||e.ctrlKey||e.metaKey||/INPUT|SELECT|BUTTON/.test((e.target as HTMLElement).tagName))return
    const code:Record<string,number>={Home:3,Backspace:67,Enter:66,ArrowUp:19,ArrowDown:20,ArrowLeft:21,ArrowRight:22,PageUp:24,PageDown:25,F2:26,F3:4}
    if(code[e.key]){e.preventDefault();key(code[e.key])}
@@ -131,8 +146,8 @@ function App(){
   window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler)
  },[on,modal])
  useEffect(()=>{
-  if(on && screen.current)return bindWheel(screen.current,angle,()=>fingers.current.size?null:touch.current)
- },[status.active,angle])
+  if(on && screen.current)return bindWheel(screen.current,angle,()=>fingers.current.size?null:touch.current,size)
+ },[status.active,angle,size])
  function pointer(e:PointerEvent<HTMLDivElement>,phase:string){
   if(!on)return
   e.preventDefault()
@@ -146,7 +161,7 @@ function App(){
   if(!map.has(e.pointerId))return
   const r=e.currentTarget.getBoundingClientRect()
   const a=(e.clientX-r.left)/r.width,b=(e.clientY-r.top)/r.height
-  const x=Math.round(720*(angle?1-b:a)),y=Math.round(1280*(angle?a:b))
+  const {x,y}=physicalPoint(size,angle?1-b:a,angle?a:b)
   if(touch.current?.readyState===1)touch.current.send(JSON.stringify({slot:map.get(e.pointerId),x,y,phase}))
   else if(phase==='down')notify('Reconectando el control táctil…')
   if(phase==='up')map.delete(e.pointerId)
@@ -190,18 +205,24 @@ function App(){
  const row=(Icon:any,title:string,click:()=>void,disabled=false)=><button className="row" onClick={click} disabled={disabled}><Icon size={18}/>{title}<ChevronRight size={16}/></button>
  function audio(){stream.current?.sound(!sound).catch(()=>{stream.current?.sound(false);mute(false);notify('No se pudo iniciar el audio. Comprueba la configuración de audio del navegador.')});mute(!sound)}
  return <>
- <header><div className="brand">XPERIA <span>SP</span></div><i/> <span className="subtitle">Emulador</span>
+ <header hidden={fit}><div className="brand">XPERIA <span>SP</span></div><i/> <span className="subtitle">Emulador</span>
  <div className={'status '+(on?'on':'')}><b/>{status.state}</div>
  <button className="console" onClick={()=>open('Diagnóstico')}><Terminal size={17}/><span>Consola</span></button></header>
- <main className={menu?'':'wide'}>
- <section className={'stage '+(angle?'land ':'')+(bare?'bare':'')} ref={stage}>
+ <main className={fit?'fit':menu?'':'wide'}>
+ <section className={'stage '+(angle?'land ':'')+(bare||fit?'bare':'')} ref={stage}>
  <Waves/>
- <div className="toptools"><span><Activity size={15}/>{stats.fps} FPS</span>{icon('Girar dispositivo',RotateCcw,()=>{turn(!angle);if(on)send({type:'tilt',on:!angle})})}{icon(bare?'Mostrar marcos':'Ocultar marcos',Frame,()=>toggleBare(!bare),false,bare)}{icon('Pantalla completa',Maximize,()=>{if(document.fullscreenElement)document.exitFullscreen();else stage.current?.requestFullscreen().catch(error)})}</div>
+ <div className="toptools">
+ {!fit&&<span><Activity size={15}/>{stats.fps} FPS</span>}
+ {icon('Girar dispositivo',RotateCcw,()=>{turn(!angle);if(on)send({type:'tilt',on:!angle})})}
+ {icon(fit?'Restaurar vista':'Ajustar a la ventana',fit?Shrink:Scaling,()=>setFit(!fit),false,fit)}
+ {!fit&&icon(bare?'Mostrar marcos':'Ocultar marcos',Frame,()=>toggleBare(!bare),false,bare)}
+ {icon('Pantalla completa',Maximize,()=>{if(document.fullscreenElement)document.exitFullscreen();else stage.current?.requestFullscreen().catch(error)})}
+ </div>
  <div className="space">
  <div className={'phone '+color}>
  <div className="glass"><div className="ear"/><div className="lens"/><div className="sony">SONY</div>
- <div className="screen" ref={screen} onContextMenu={e=>e.preventDefault()} onPointerDown={e=>pointer(e,'down')} onPointerMove={e=>pointer(e,'move')} onPointerUp={e=>pointer(e,'up')} onPointerCancel={e=>pointer(e,'up')} onLostPointerCapture={e=>pointer(e,'up')}>
- <canvas width="450" height="800" ref={canvas}/><video muted playsInline autoPlay ref={video}/>
+ <div className="screen" style={fitStyle} ref={screen} onContextMenu={e=>e.preventDefault()} onPointerDown={e=>pointer(e,'down')} onPointerMove={e=>pointer(e,'move')} onPointerUp={e=>pointer(e,'up')} onPointerCancel={e=>pointer(e,'up')} onLostPointerCapture={e=>pointer(e,'up')}>
+ <canvas style={zoom} width="450" height="800" ref={canvas}/><video style={zoom} muted playsInline autoPlay ref={video}/>
  </div><div className="mic"/></div><div className={'led '+(on?'lit':'')} ref={led}/>
  {[[24,'Subir volumen'],[25,'Bajar volumen'],[26,'Activar o suspender'],[27,'Cámara']].map(([n,title])=><button key={n} className={'physical k'+n} aria-label={String(title)} title={String(title)} onClick={()=>key(+n)} disabled={!on}/>)}
  </div></div>

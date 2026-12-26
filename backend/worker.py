@@ -5,6 +5,7 @@ from starlette.concurrency import run_in_threadpool
 from firmware import prepare,GiB
 import engine as e
 import graphics
+import resolution
 from frame import capture
 from sound import Mixer
 
@@ -117,6 +118,19 @@ def machine(body:dict):
                     for k in disks: (Path(tmp)/k).replace(dst/k)
         elif cmd!='stop': raise ValueError('Operación no admitida')
     return {'ok':True}
+
+# Internal endpoint. The web gateway owns the browser connection and resets
+# the override when it closes, including on tab reload.
+@app.post('/resolution')
+def resize(body:dict):
+    with e.lock:
+        if not e.alive() or body.get('id')!=e.current.name:
+            raise ValueError('La sesión de Android ha cambiado')
+        size=None if body.get('reset') is True else resolution.fit(body.get('width'),body.get('height'))
+        legacy=json.loads((e.current/'meta.json').read_text())['android']=='4.1.2'
+        resolution.apply(e.adb,legacy,e.current,size)
+        e.proc.window_sized=bool(size)
+        return size or (720,1280)
 
 @app.post('/control')
 def control(b:dict):

@@ -1,3 +1,4 @@
+import resolution
 import json, signal, fcntl, os, subprocess as sp, platform, time, threading
 from pathlib import Path
 from adapt import adapt, PROFILE18
@@ -130,6 +131,11 @@ def power_policy(instance,sdk):
                     monitor=illumination.monitor if legacy else illumination.monitor18
                     threading.Thread(target=monitor,args=(instance,adb),daemon=True).start()
                     monitoring=True
+                # Recover an override left by an interrupted host or browser session.
+                with lock:
+                    if instance is not proc or not alive(): return
+                    if not getattr(instance,"window_sized",False):
+                        resolution.apply(adb,legacy,current,None)
                 keep_display_awake()
                 threading.Thread(target=runtime_audio.sony,args=(instance,adb),daemon=True).start()
                 if adb('shell','getprop','dhcp.eth0.result',timeout=3)!='ok':

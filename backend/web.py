@@ -167,6 +167,35 @@ async def rtc(body:dict):
         peers.discard(pc)
         raise
 
+# All tabs share one Android display. Only the fitting tab may resize it.
+display_lock=asyncio.Lock()
+
+@app.websocket('/ws/size')
+async def window_size(sock:WebSocket):
+    if not trusted(sock): return await sock.close()
+    await sock.accept()
+    if display_lock.locked():
+        await sock.close(code=1008,reason='Otra pestaña está ajustando la pantalla')
+        return
+    async with display_lock:
+        device=None
+        try:
+            async for body in sock.iter_json():
+                if not isinstance(body,dict) or not isinstance(body.get('id'),str): break
+                if device is None: device=body['id']
+                if device!=body['id']: break
+                r=await client.post('/resolution',json=dict(id=device,width=body.get('width'),height=body.get('height')))
+                r.raise_for_status()
+                await sock.send_json(r.json())
+        except (httpx.HTTPError,ValueError,WebSocketDisconnect):
+            await sock.close(code=1011,reason='No se pudo ajustar la resolución de Android')
+        finally:
+            if device:
+                try:
+                    await client.post('/resolution',json=dict(id=device,reset=True))
+                except httpx.HTTPError:
+                    pass  # The engine also clears stale overrides on boot.
+
 @app.websocket('/ws/{kind}')
 async def ws(sock:WebSocket,kind:str):
     if not trusted(sock) or kind not in ('control','frame'): return await sock.close()
