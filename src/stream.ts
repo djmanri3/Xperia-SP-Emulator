@@ -30,6 +30,9 @@ export class Stream {
     this.report(this.frame?'WebSocket':this.pc?.connectionState==='connected'?'WebRTC':'Conectando',this.count,this.peak)
     this.count=this.peak=0
    },1000)
+   // Show the current screen even if WebRTC is still negotiating or idle.
+   this.connectFrames()
+   this.timeout=window.setTimeout(()=>this.fallback(),5000)
    this.rtc().catch(()=>this.fallback())
  }
  async rtc(){
@@ -48,13 +51,15 @@ export class Stream {
      pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete')ok()}
      setTimeout(ok,800)
    })
-   if(this.stopped)return
+   if(this.stopped||this.pc!==pc)return
    const reply=await request('/rtc',pc.localDescription)
+   if(this.stopped||this.pc!==pc)return
    await pc.setRemoteDescription(reply)
-   this.timeout=window.setTimeout(()=>this.fallback(),5000)
    const frame=()=>{
-     if(this.stopped||this.frame)return
+     if(this.stopped||this.pc!==pc)return
      clearTimeout(this.timeout)
+     this.frame?.close()
+     this.frame=undefined
      this.count++
      this.video.style.visibility='visible'
      this.video.requestVideoFrameCallback(frame)
@@ -62,11 +67,15 @@ export class Stream {
    this.video.requestVideoFrameCallback(frame)
  }
  fallback(){
-   if(this.stopped||this.frame)return
+   if(this.stopped)return
    clearTimeout(this.timeout)
    this.pc?.close()
+   this.pc=undefined
    this.video.style.visibility='hidden'
    this.video.srcObject=null
+   if(!this.frame)this.connectFrames()
+ }
+ private connectFrames(){
    const sock=this.frame=ws('/ws/frame')
    // Keep two requests in flight so capture can overlap decoding and painting.
    // Return each credit only after display, bounding the queue even in hidden tabs.
@@ -91,7 +100,10 @@ export class Stream {
        }
      }).catch(()=>sock.close())
    }
-   sock.onclose=()=>{if(!this.stopped)setTimeout(()=>{this.frame=undefined;this.fallback()},1100)}
+   sock.onclose=()=>{
+     if(this.stopped||this.frame!==sock)return
+     setTimeout(()=>{if(!this.stopped&&this.frame===sock)this.connectFrames()},1100)
+   }
  }
  async sound(on:boolean){
    this.enabled=on
