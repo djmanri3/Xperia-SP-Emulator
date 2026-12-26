@@ -4,6 +4,7 @@ from collections import deque
 class Mixer:
     def __init__(self):
         self.queue=deque(maxlen=32)
+        self.ready=threading.Condition()
         self.packets=0
         self.last=0
         self.sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
@@ -16,12 +17,17 @@ class Mixer:
             if 0<len(data)<=60000 and len(data)%4==0:
                 self.packets+=1
                 if data.count(0)!=len(data): self.last=time.monotonic()
-                self.queue.append(struct.pack("<HH",port,len(data))+data)
+                packet=struct.pack("<HH",port,len(data))+data
+                with self.ready:
+                    self.queue.append(packet)
+                    self.ready.notify()
 
-    def drain(self):
-        out=bytearray()
-        while self.queue: out.extend(self.queue.popleft())
-        return bytes(out)
+    def drain(self,timeout=0):
+        with self.ready:
+            self.ready.wait_for(lambda: bool(self.queue),timeout)
+            data=b"".join(self.queue)
+            self.queue.clear()
+            return data
 
 if __name__=='__main__':
     m=Mixer()

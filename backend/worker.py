@@ -157,5 +157,5 @@ def frame():
     return Response(buf.getvalue(),media_type='image/jpeg')
 
 @app.get('/pcm')
-def pcm():
-    return Response(mixer.drain(),media_type='application/octet-stream')
+def pcm(wait:bool=False):
+    return Response(mixer.drain(timeout=.4 if wait else 0),media_type='application/octet-stream')

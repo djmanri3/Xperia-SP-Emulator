@@ -80,14 +80,20 @@ audio_task=None
 async def broadcast_pcm():
     while listeners:
         try:
-            r=await client.get('/pcm',timeout=1)
-            if r.is_success and r.content:
+            start=time.monotonic()
+            r=await client.get('/pcm?wait=1',timeout=1)
+            r.raise_for_status()
+            if r.content:
+                delay=.012
                 for q in listeners:
                     if q.full(): q.get_nowait()
                     q.put_nowait(r.content)
+            else:
+                # Older engines ignore wait and return immediately on silence.
+                delay=max(0,.05-(time.monotonic()-start))
         except httpx.HTTPError:
-            await asyncio.sleep(.2)
-        await asyncio.sleep(.012)
+            delay=.2
+        await asyncio.sleep(delay)
 
 def subscribe_pcm(size):
     global audio_task
