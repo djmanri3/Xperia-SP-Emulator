@@ -1,6 +1,6 @@
 import json, signal, fcntl, os, subprocess as sp, platform, time, threading
 from pathlib import Path
-from adapt import adapt, profile18_stamp
+from adapt import adapt, PROFILE18
 from graphics import emulator_env, selected
 
 from firmware import PROFILES, profile
@@ -48,8 +48,7 @@ def launch(d,ram=1024):
         for disk in ('user.img.lock','sd.img.lock'):
             (d/disk).unlink(missing_ok=True)
         stamp=d/'.profile18'
-        expected=profile18_stamp(meta.get('variant')=='walkman')
-        upgrade=sdk.name=='api18' and (not stamp.is_file() or stamp.read_text()!=expected)
+        upgrade=sdk.name=='api18' and (not stamp.is_file() or stamp.read_text()!=PROFILE18)
         if upgrade or not (d/'bridge-system.img').exists() or not (d/'gold.img').exists():
             adapt(d,sdk)
         current=d
@@ -117,8 +116,7 @@ def power_policy(instance,sdk):
                 import illumination
                 threading.Thread(target=illumination.monitor,args=(instance,adb),daemon=True).start()
                 adb('shell','svc','power','stayon','true',timeout=8)
-                if legacy:
-                    threading.Thread(target=runtime_audio.sony,args=(instance,adb),daemon=True).start()
+                threading.Thread(target=runtime_audio.sony,args=(instance,adb),daemon=True).start()
                 if adb('shell','getprop','dhcp.eth0.result',timeout=3)!='ok':
                     adb('shell','svc','wifi','enable',timeout=12)
                 for _ in range(15):

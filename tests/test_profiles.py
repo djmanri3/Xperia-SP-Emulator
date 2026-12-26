@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1]/'backend'), *sys.path]):
-    import adapt, engine, walkman
+    import adapt, engine, runtime_audio, walkman
     from adapt import ramdisk, theme_images
 
 
@@ -97,13 +97,18 @@ class Profiles(unittest.TestCase):
         with self.assertRaises(ValueError):
             walkman.enhancement_position(xml.replace('enabled="true"','enabled="false"'))
 
-    def test_walkman_43_headphones(self):
-        normal=adapt.audio_policy18(False)
-        music=adapt.audio_policy18(True)
-        self.assertIn(b'devices AUDIO_DEVICE_OUT_SPEAKER|AUDIO_DEVICE_OUT_WIRED_HEADPHONE',music)
-        self.assertEqual(music.replace(b'|AUDIO_DEVICE_OUT_WIRED_HEADPHONE',b''),normal)
-        self.assertEqual(adapt.profile18_stamp(False),adapt.PROFILE18)
-        self.assertNotEqual(adapt.profile18_stamp(True),adapt.PROFILE18)
+    def test_43_audio_policy_supports_headphones(self):
+        policy=Path(adapt.__file__).with_name('audio_policy18.conf').read_text()
+        self.assertIn('devices AUDIO_DEVICE_OUT_SPEAKER|AUDIO_DEVICE_OUT_WIRED_HEADPHONE',policy)
+        self.assertIn('default_output_device AUDIO_DEVICE_OUT_SPEAKER',policy)
+
+    def test_headphone_routing_is_build_specific(self):
+        for model,build,code in [('C5303','12.0.A.1.257',66),('C5303','12.1.A.1.205',68),
+                                 ('C5302','12.1.A.1.205',None),('C5303','unknown',None)]:
+            adb=Mock(side_effect=[model,build,''])
+            runtime_audio.sony(Mock(),adb)
+            calls=[args[1] for args,kwargs in adb.call_args_list if args[1].startswith('service call')]
+            self.assertEqual(calls,[] if code is None else [f'service call audio {code} i32 8 i32 1 s16 Xperia'])
 
     def test_walkman_boot_is_opt_in(self):
         rc=b'on init\non boot\n# fusewrapped'

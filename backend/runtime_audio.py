@@ -1,4 +1,4 @@
-"""Runtime compatibility for the project's own legacy output and Sony API 16."""
+"""Legacy output timing and Sony headphone routing for supported builds."""
 from pathlib import Path
 import hashlib
 import re
@@ -39,10 +39,16 @@ def missing_sessions(processes,flinger):
 
 
 def sony(instance,adb):
-    # Binder indices are build-specific. Do not send this on other firmware.
-    if adb('shell','getprop ro.product.model')!='C5303' or adb('shell','getprop ro.build.display.id')!='12.0.A.1.257':
+    # IAudioService.setWiredDeviceConnectionState(int,int,String) is build-specific.
+    if adb('shell','getprop ro.product.model')!='C5303':
         return
-    adb('shell','service call audio 66 i32 8 i32 1 s16 Xperia')
+    build=adb('shell','getprop ro.build.display.id')
+    transaction={'12.0.A.1.257':66,'12.1.A.1.205':68}.get(build)
+    if transaction is None:
+        return
+    adb('shell',f'service call audio {transaction} i32 8 i32 1 s16 Xperia')
+    if build!='12.0.A.1.257':
+        return
     # A restarted media service can invalidate WALKMAN's effects session.
     sent={}
     while instance.poll() is None:

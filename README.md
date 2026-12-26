@@ -35,8 +35,6 @@ For older installations that lack a WALKMAN entry, you can still run `docker com
 
 Power off the current session, select **4.1.2 · 12.0.A.1.257 · WALKMAN** or **4.3 · 12.1.A.1.205 · WALKMAN** under **Firmware**, and press **Encender**. The copy has its own system image, user data and virtual SD card. A configured host microSD folder is still shared. The original installation stays intact.
 
-On C5303 build `12.1.A.1.205`, the WALKMAN profile connects virtual wired headphones at boot to preserve bass frequencies filtered by Sony’s phone speaker processing. The equalizer and Clear Bass settings remain unchanged.
-
 Under **Controles**, choose **Sound Enhancement** to open Sony’s equalizer and Clear Bass through WALKMAN. If ClearAudio+ disables manual controls, turn it off in the player settings first.
 
 The reduced image starts Sony Music directly, without Xperia Home, the setup wizard or bundled third-party apps. Android services still handle display, input, storage, audio and network access. Features that require removed apps, including DLNA and external sharing, are unavailable. This is a startup profile, not a kiosk lock.
@@ -244,6 +242,8 @@ docker compose exec -T engine adb reconnect
 ```
 
 ## Audio diagnostics
+
+On C5303 builds `12.0.A.1.257` and `12.1.A.1.205`, both the standard and WALKMAN profiles connect virtual wired headphones at boot. This preserves bass frequencies filtered by Sony’s phone speaker processing and keeps the existing equalizer and Clear Bass settings.
 
 Audio is enabled by default. On localhost or HTTPS the audio uses an AudioWorklet; over plain http on the LAN (where browsers hide AudioWorklet) it automatically falls back to a ScriptProcessorNode. The web service fans out stereo PCM over a dedicated WebSocket to each listening tab. A 220 ms buffer and pitch-preserving time stretching (WSOLA) compensate for irregular packet delivery and a slow guest clock. Playback can be slower than the original tempo when Android runs below real time. Open **Consola** to check buffer duration, underruns since activation and playback speed. An underrun counter of zero measures buffer continuity, not sound quality.
 
