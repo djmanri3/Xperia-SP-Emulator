@@ -12,12 +12,13 @@ changed = threading.Condition()
 latest = None
 stamp = ''
 last_request = 0.0
+full_resolution = False
 
 
 def reader():
     global latest, stamp
     capture = c.CDLL('/app/capture.so').capture_frame
-    capture.argtypes = [c.c_int, c.POINTER(c.c_void_p)]
+    capture.argtypes = [c.c_int, c.POINTER(c.c_void_p), c.c_int]
     capture.restype = c.c_long
     data = c.c_void_p()
     checked = 0.0
@@ -31,7 +32,7 @@ def reader():
         check = 2 if not checked else int(now - checked > .8)
         if check:
             checked = now
-        size = capture(check, c.byref(data))
+        size = capture(check, c.byref(data), full_resolution)
         if size > 0:
             with changed:
                 latest = c.string_at(data, size)
@@ -45,12 +46,15 @@ def reader():
 
 
 @app.get('/frame')
-def frame(after: str = ''):
-    global last_request
+def frame(after: str = '', full: bool | None = None):
+    global last_request, full_resolution
     with changed:
         now = time.monotonic()
         idle = now - last_request > 3
         last_request = now
+        # The illumination reader shares the capture without changing its mode.
+        if full is not None or idle:
+            full_resolution = bool(full)
         if idle:
             changed.notify_all()
         # A slow client skips straight to the newest frame. No per-viewer queue.

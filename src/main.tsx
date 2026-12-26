@@ -98,6 +98,7 @@ function App(){
     bar.dataset.mode=music?'walkman':'theme'
     bar.style.opacity=String(music?.36+.64*level:.68)
     bar.style.filter='brightness('+(music?.65+level*1.6:1)+')'
+    s.artwork.update(cover)
     s.media.update(track||'',music,cover)
    }
    lights.onclose=()=>{
@@ -126,6 +127,7 @@ function App(){
   s.sound(true).catch(()=>{s.sound(false);mute(false);notify('No se pudo iniciar el audio. Comprueba la configuración de audio del navegador.')})
   return()=>{done=true;flash?.cancel();lights.close();setMediaKeys(false);led.current?.removeAttribute("style");led.current?.removeAttribute("data-mode");touch.current?.close();control.current?.close();s.close();mute(false);report({mode:'',fps:0,peak:0})}
  },[status.active])
+ useEffect(()=>{if(on)stream.current?.setFitted(fit)},[fit,status.active])
  function send(x:object){
   if(control.current?.readyState===1)control.current.send(JSON.stringify(x))
   else notify('Espera a que se conecte el dispositivo')

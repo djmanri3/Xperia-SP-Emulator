@@ -21,7 +21,7 @@ async def live(previous=None):
     until=time.monotonic()+1.3
     while time.monotonic()<until:
         try:
-            r=await fast.get('/frame',params={'after':previous or ''})
+            r=await fast.get('/frame',params={'after':previous or '', 'full':display_lock.locked()})
             if r.is_success: return r
         except httpx.HTTPError: break
         await asyncio.sleep(.025)

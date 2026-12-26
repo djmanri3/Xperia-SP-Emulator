@@ -83,6 +83,9 @@ class LightTests(unittest.TestCase):
         image = Mock(size=(450, 800))
         image.getpixel.side_effect = lambda xy: (150,42,180) if xy == (8,110) else (137,107,45)
         self.assertEqual(walkman_color(image), '#ffc754')
+        image.size = (720, 1280)
+        image.getpixel.side_effect = lambda xy: (150,42,180) if xy == (13,176) else (137,107,45)
+        self.assertEqual(walkman_color(image), '#ffc754')
         image.getpixel.side_effect = lambda xy: (0,0,0)
         self.assertIsNone(walkman_color(image))
 

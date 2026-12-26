@@ -22,12 +22,15 @@ QUERY = ('ls -l /data/system/runtime-skin/system@framework@SemcGenericUxpRes.apk
 def walkman_color(image):
     # The Sony player paints its cover-derived gradient under the seek bar.
     # Check the now-playing title marker to exclude library pages and dialogs.
-    if image.size != (450, 800):
+    if image.size not in ((450, 800), (720, 1280)):
         return None
-    r, g, b = image.getpixel((8, 110))
+    scale = image.size[0] / 450
+    def sample(x, y):
+        return image.getpixel((round(x * scale), round(y * scale)))
+    r, g, b = sample(8, 110)
     if min(r, b) - g < 45:
         return None
-    pixels = [image.getpixel((x, y)) for x in (154, 193, 225, 257, 296)
+    pixels = [sample(x, y) for x in (154, 193, 225, 257, 296)
               for y in (680, 703, 714)]
     rgb = [median(channel) for channel in zip(*pixels)]
     if max(rgb) < 30:

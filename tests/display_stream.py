@@ -40,17 +40,24 @@ class CaptureTests(unittest.TestCase):
         capture = c.CDLL('/app/capture.so').capture_frame
         capture.restype = c.c_long
         ptr = c.c_void_p()
-        size = capture(2, c.byref(ptr))
+        size = capture(2, c.byref(ptr), 0)
         self.assertGreater(size, 0)
         image = Image.open(io.BytesIO(c.string_at(ptr, size)))
         self.assertEqual(image.size, (450, 800))
         red, green, blue = image.getpixel((225, 400))
         self.assertTrue(red > 240 and green < 10 and blue < 10)
-        self.assertEqual(capture(0, c.byref(ptr)), 0)
+        self.assertEqual(capture(0, c.byref(ptr), 0), 0)
+        # Switching quality must refresh a still screen in both directions.
+        for full, expected in [(1, (720, 1280)), (0, (450, 800))]:
+            size = capture(0, c.byref(ptr), full)
+            self.assertGreater(size, 0)
+            image = Image.open(io.BytesIO(c.string_at(ptr, size)))
+            self.assertEqual(image.size, expected)
+            self.assertEqual(capture(0, c.byref(ptr), full), 0)
         x.XSetWindowBackground(d, win, 0x0000ff)
         x.XClearWindow(d, win)
         x.XSync(d, 0)
-        self.assertGreater(capture(0, c.byref(ptr)), 0)
+        self.assertGreater(capture(0, c.byref(ptr), 0), 0)
 
     def test_static_screen_does_not_repeat_jpeg(self):
         response = display.frame('1')

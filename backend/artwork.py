@@ -11,7 +11,18 @@ else:
     import illumination
 
 IPC = Path('/ipc')
-THUMBS = '/storage/sdcard0/Android/data/com.android.providers.media/albumthumbs/'
+THUMBS = '/Android/data/com.android.providers.media/albumthumbs/'
+
+
+def thumbnail_path(row):
+    # MediaStore on API 18 reports the app's emulated path. The ADB shell
+    # sees the same primary storage through /sdcard, not /storage/emulated/0.
+    match = re.fullmatch(r'Row: 0 album_art=(/storage/sdcard0|/storage/emulated/0)'
+                         + re.escape(THUMBS) + r'([0-9]+)', row)
+    if not match:
+        return None
+    root = '/sdcard' if match[1] == '/storage/emulated/0' else match[1]
+    return root + THUMBS + match[2]
 
 
 def cover_path(track):
@@ -42,13 +53,13 @@ def fetch(track):
     if not album:
         return
     row = query('albums/' + album, 'album_art')
-    match = re.fullmatch(r'Row: 0 album_art=(' + re.escape(THUMBS) + r'\d+)', row)
-    if not match:
+    source = thumbnail_path(row)
+    if not source:
         return
     from PIL import Image
     tmp = IPC / 'cover.tmp'
     try:
-        subprocess.run(['adb', 'pull', match[1], str(tmp)], check=True,
+        subprocess.run(['adb', 'pull', source, str(tmp)], check=True,
                        capture_output=True, timeout=6)
         if tmp.stat().st_size > 4 * 1024 * 1024:
             return

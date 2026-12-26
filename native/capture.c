@@ -15,8 +15,8 @@ static Window root, window;
 static Damage damage;
 static int x, y;
 static tjhandle encoder;
-static unsigned char pixels[2][OUT_H * OUT_W * 4], *jpeg;
-static int current, valid;
+static unsigned char pixels[2][HEIGHT * WIDTH * 4], *jpeg;
+static int current, valid, previous_full;
 
 // The emulator can close a window between XQueryTree and XGetWindowAttributes.
 static int window_error(Display *d, XErrorEvent *event) {
@@ -60,7 +60,10 @@ static void wait_damage(void) {
 
 // Returns -1 if the window isn't ready, 0 for an unchanged image, or JPEG size.
 // The returned pointer is borrowed until the next call.
-long capture_frame(int check_window, unsigned char **out) {
+long capture_frame(int check_window, unsigned char **out, int full) {
+    const int w = full ? WIDTH : OUT_W, h = full ? HEIGHT : OUT_H;
+    const int sampling = full ? TJSAMP_444 : TJSAMP_420;
+    const size_t bytes = (size_t)w * h * 4;
     if (!display) {
         display = XOpenDisplay(NULL);
         if (!display) return -1;
@@ -70,9 +73,11 @@ long capture_frame(int check_window, unsigned char **out) {
         if (XDamageQueryExtension(display, &event, &error))
             damage = XDamageCreate(display, root, XDamageReportNonEmpty);
         encoder = tjInitCompress();
-        jpeg = tjAlloc(tjBufSize(OUT_W, OUT_H, TJSAMP_420));
+        jpeg = tjAlloc(tjBufSize(WIDTH, HEIGHT, TJSAMP_444));
     }
-    if (check_window == 2) valid = 0;  // First request after an idle period.
+    // A mode change needs a fresh frame even when Android is completely idle.
+    if (check_window == 2 || full != previous_full) valid = 0;
+    previous_full = full;
     if (!encoder || !jpeg || ((!window || check_window) && !locate())) return -1;
     if (valid) wait_damage();
     XImage *img = XGetImage(display, root, x, y, WIDTH, HEIGHT, AllPlanes, ZPixmap);
@@ -80,15 +85,20 @@ long capture_frame(int check_window, unsigned char **out) {
         window = None;
         return -1;
     }
-    int failed = img->bits_per_pixel != 32 || img->red_mask != 0xff0000 ||
-        ARGBScale((const uint8_t *)img->data, img->bytes_per_line, WIDTH, HEIGHT,
-                  pixels[current], OUT_W * 4, OUT_W, OUT_H, kFilterBilinear);
+    int failed = img->bits_per_pixel != 32 || img->red_mask != 0xff0000;
+    if (!failed) {
+        if (full && img->bytes_per_line == WIDTH * 4)
+            memcpy(pixels[current], img->data, bytes);
+        else
+            failed = ARGBScale((const uint8_t *)img->data, img->bytes_per_line, WIDTH, HEIGHT,
+                               pixels[current], w * 4, w, h, kFilterBilinear);
+    }
     XDestroyImage(img);
     if (failed) return -1;
-    if (valid && !memcmp(pixels[0], pixels[1], sizeof pixels[0])) return 0;
-    unsigned long size = tjBufSize(OUT_W, OUT_H, TJSAMP_420);
-    if (tjCompress2(encoder, pixels[current], OUT_W, 0, OUT_H, TJPF_BGRX,
-                    &jpeg, &size, TJSAMP_420, 88, TJFLAG_FASTDCT | TJFLAG_NOREALLOC)) return -1;
+    if (valid && !memcmp(pixels[0], pixels[1], bytes)) return 0;
+    unsigned long size = tjBufSize(w, h, sampling);
+    if (tjCompress2(encoder, pixels[current], w, 0, h, TJPF_BGRX,
+                    &jpeg, &size, sampling, full ? 95 : 88, TJFLAG_FASTDCT | TJFLAG_NOREALLOC)) return -1;
     *out = jpeg;
     valid = 1;
     current ^= 1;

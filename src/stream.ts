@@ -1,3 +1,4 @@
+import {AlbumArt} from './artwork'
 import {WalkmanSession} from './media'
 import {pcmFallback,type PcmReport} from './pcm-fallback'
 export const ws=(path:string)=>new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+path)
@@ -21,6 +22,8 @@ export class Stream {
  stopped=false
  enabled=false
  media=new WalkmanSession()
+ artwork=new AlbumArt()
+ private fitted=false
  private wake=()=>{
    if(this.audio?.state==='suspended')this.audio.resume().catch(()=>{})
    this.media.resume()
@@ -32,8 +35,19 @@ export class Stream {
    },1000)
    // Show the current screen even if WebRTC is still negotiating or idle.
    this.connectFrames()
+   this.startVideo()
+ }
+ private startVideo(){
    this.timeout=window.setTimeout(()=>this.fallback(),5000)
-   this.rtc().catch(()=>this.fallback())
+   const pending=this.rtc()
+   const pc=this.pc
+   pending.catch(()=>{if(this.pc===pc)this.fallback()})
+ }
+ // Fitted screens use the original JPEG, avoiding a second lossy video encode.
+ setFitted(fit:boolean){
+   this.fitted=fit
+   if(fit)this.fallback()
+   else if(!this.pc&&!this.stopped)this.startVideo()
  }
  async rtc(){
    const pc=this.pc=new RTCPeerConnection({iceServers:[],bundlePolicy:'max-bundle'})
@@ -45,7 +59,7 @@ export class Stream {
     this.video.play().catch(()=>{})
    }
    pc.addTransceiver('video',{direction:'recvonly'})
-   pc.onconnectionstatechange=()=>{if(['failed','disconnected'].includes(pc.connectionState))this.fallback()}
+   pc.onconnectionstatechange=()=>{if(this.pc===pc&&['failed','disconnected'].includes(pc.connectionState))this.fallback()}
    await pc.setLocalDescription(await pc.createOffer())
    if(pc.iceGatheringState!=='complete')await new Promise<void>(ok=>{
      pc.onicegatheringstatechange=()=>{if(pc.iceGatheringState==='complete')ok()}
@@ -92,7 +106,13 @@ export class Stream {
          if(!img)return
          await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
          if(this.stopped||this.frame!==sock)return
-         this.canvas.getContext('2d')!.drawImage(img,0,0,450,800)
+         if(this.canvas.width!==img.width||this.canvas.height!==img.height){
+           this.canvas.width=img.width
+           this.canvas.height=img.height
+         }
+         const ctx=this.canvas.getContext('2d')!
+         ctx.drawImage(img,0,0)
+         if(this.fitted)this.artwork.draw(ctx,img,!!this.canvas.closest('.land'))
          this.count++
        }finally{
          img?.close()
@@ -156,6 +176,6 @@ export class Stream {
    this.stopped=true;clearInterval(this.timer);clearTimeout(this.timeout)
    this.sound(false);this.pc?.close();this.frame?.close()
    this.video.style.visibility='hidden';this.video.srcObject=null
-   this.canvas.getContext('2d')!.clearRect(0,0,450,800)
+   this.canvas.getContext('2d')!.clearRect(0,0,this.canvas.width,this.canvas.height)
  }
 }
