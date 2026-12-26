@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,PointerEvent} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Power,RotateCw,Camera,Volume2,VolumeX,Volume1,Maximize,RotateCcw,Terminal,Upload,ChevronDown,ChevronRight,Smartphone,Cpu,FolderUp,Settings2,Keyboard,HardDrive,ArrowLeft,House,PanelsTopLeft,X,Activity,Monitor,Save,ArchiveRestore,Trash2,Check,Command,Frame} from 'lucide-react'
+import {SlidersHorizontal,Power,RotateCw,Camera,Volume2,VolumeX,Volume1,Maximize,RotateCcw,Terminal,Upload,ChevronDown,ChevronRight,Smartphone,Cpu,FolderUp,Settings2,Keyboard,HardDrive,ArrowLeft,House,PanelsTopLeft,X,Activity,Monitor,Save,ArchiveRestore,Trash2,Check,Command,Frame} from 'lucide-react'
 import {Stream,request,ws} from './stream'
 import {Waves} from './Waves'
 import './style.css'
@@ -8,10 +8,34 @@ import './style.css'
 const gpuNames={auto:'Automático',vulkan:'Vulkan',opengl:'OpenGL',software:'Software (CPU)'}
 type Gpu=keyof typeof gpuNames
 type Renderer=Exclude<Gpu,'auto'>
-type Item={gpu:Gpu,id:string,name:string,model:string,android:string,build:string,region:string,sha256:string,saved:boolean,compatible:boolean,blocks:Record<string,number>}
+type Item={variant?:string,gpu:Gpu,id:string,name:string,model:string,android:string,build:string,region:string,sha256:string,saved:boolean,compatible:boolean,blocks:Record<string,number>}
 type Status={gpuModes?:Renderer[],activeGpu?:Renderer|null,state:string,engine:boolean,items:Item[],active:string|null,packets:number}
 const colors=['Negro','Blanco','Rojo']
+function sendFile(kind:string,file:File,onProgress?:(percent:number)=>void){
+ return new Promise<string>((resolve,reject)=>{
+  const xhr=new XMLHttpRequest()
+  const query=new URLSearchParams({kind,name:file.name.replace(/[^\w.-]/g,'_')})
+  xhr.open('POST','/api/upload?'+query)
+  xhr.setRequestHeader('X-SP','1')
+  if(onProgress){
+   xhr.upload.onprogress=e=>{
+    const total=e.lengthComputable?e.total:file.size
+    if(total)onProgress(Math.floor(100*e.loaded/total))
+   }
+   xhr.upload.onload=()=>onProgress(100)
+  }
+  xhr.onload=()=>{
+   if(xhr.status>=200&&xhr.status<300)resolve(xhr.responseText)
+   else reject(Error(xhr.responseText||'Error de subida (HTTP '+xhr.status+')'))
+  }
+  xhr.onerror=()=>reject(Error('Se perdió la conexión durante la subida'))
+  xhr.onabort=()=>reject(Error('Subida cancelada'))
+  xhr.send(file)
+ })
+}
+
 function App(){
+ const [progress,setProgress]=useState<number|null>(null)
  const [status,setStatus]=useState<Status>({state:'Conectando',engine:false,items:[],active:null,packets:0})
  const [selected,select]=useState(''),[color,paint]=useState(localStorage.color||'Negro')
  const [modal,open]=useState(''),[busy,wait]=useState(''),[message,notify]=useState(''),[logs,log]=useState('')
@@ -114,7 +138,7 @@ function App(){
  }
  async function run(label:string,fn:()=>Promise<any>){
   wait(label)
-  try{await fn();await refresh()}catch(e){error(e)}finally{wait('')}
+  try{await fn();await refresh()}catch(e){error(e)}finally{setProgress(null);wait('')}
  }
  function saveGpu(mode:string){
   run('Guardando motor gráfico…',async()=>{
@@ -132,11 +156,12 @@ function App(){
   input.onchange=()=>{
    const f=input.files?.[0]
    if(!f)return
-   run('Importando '+f.name,async()=>{
-    const r=await fetch('/api/upload?'+new URLSearchParams({kind,name:f.name.replace(/[^\w.-]/g,'_')}),{method:'POST',headers:{'X-SP':'1'},body:f})
-    if(!r.ok)throw Error(await r.text())
-    const m=await r.json();if(m.id)select(m.id)
-    notify(m.id?'Firmware importado':f.name+' transferido')
+   run(kind==='firmware'?f.name:'Importando '+f.name,async()=>{
+    const firmware=kind==='firmware'
+    if(firmware)setProgress(0)
+    const response=await sendFile(kind,f,firmware?setProgress:undefined)
+    const m=JSON.parse(response);if(m.id)select(m.id)
+    notify(m.walkmanId?'Firmware importado · Perfil WALKMAN creado':m.id?'Firmware importado':f.name+' transferido')
    })
   }
   input.click()
@@ -184,6 +209,9 @@ function App(){
  <button className="import" disabled={!!busy} onClick={()=>upload('firmware')}><Upload size={16}/>Importar firmware</button>
  <hr/><h2>Controles</h2>
  <button disabled={!on} className="row" onClick={audio}>{sound?<Volume2 size={18}/>:<VolumeX size={18}/>}Audio <span className="meter" title={'Pico recibido '+stats.peak.toFixed(5)}>{sound&&stats.peak>0?'Recibiendo':''}</span><span className={'switch '+(sound?'checked':'')}/></button>
+ {item?.variant==='walkman'&&row(SlidersHorizontal,'Sound Enhancement',()=>
+   run('Abriendo Sound Enhancement…',()=>request('/api/control',{type:'sound-enhancement'})),
+   status.state!=='En ejecución'||!!busy)}
  {row(FolderUp,'Transferir archivos o APK',()=>upload('media'),!on||!!busy)}
  {row(Keyboard,'Teclado y texto',()=>open('Teclado y texto'),!on)}
  {row(Settings2,'Hardware y almacenamiento',()=>open('Hardware y almacenamiento'),!item)}
@@ -220,7 +248,13 @@ function App(){
  {row(Trash2,'Restablecer de fábrica',()=>machine('reset'),on||!!busy)}
  </>}
  </section></div>}
- {(busy||message)&&<div className="toast" role="status">{busy||message}</div>}
+ {(busy||message)&&<div className="toast" role="status">{progress===null?busy||message:
+  <div className="firmware-progress">
+   <span>{progress===100?'Procesando firmware…':'Subiendo firmware'}</span>
+   <span aria-hidden="true">{progress} %</span>
+   <progress aria-label="Subida del firmware" max={100} value={progress}/>
+   <small>{busy}</small>
+  </div>}</div>}
  </>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

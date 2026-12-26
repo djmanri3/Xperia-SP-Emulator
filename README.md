@@ -27,6 +27,18 @@ Android 4.3 support is experimental. It uses Sony’s framework and apps with a 
 
 Bring your own firmware. The local Docker image includes the Android SDK. Sony firmware and user data stay on the host.
 
+### WALKMAN-only installation
+
+Importing an Xperia SP 4.1.2 or 4.3 system containing Sony’s `SemcMusic.apk` automatically adds two entries under **Firmware**. The standard installation stays selected after import. The WALKMAN profile gets a separate copy of the system partition, and the engine builds its reduced image on first boot. Each import creates a fresh pair. Existing profiles are left untouched.
+
+For older installations that lack a WALKMAN entry, you can still run `docker compose exec engine python3 walkman.py /data/INSTALLATION_ID` once with the original installation ID.
+
+Power off the current session, select **4.1.2 · 12.0.A.1.257 · WALKMAN** or **4.3 · 12.1.A.1.205 · WALKMAN** under **Firmware**, and press **Encender**. The copy has its own system image, user data and virtual SD card. A configured host microSD folder is still shared. The original installation stays intact.
+
+Under **Controles**, choose **Sound Enhancement** to open Sony’s equalizer and Clear Bass through WALKMAN. If ClearAudio+ disables manual controls, turn it off in the player settings first.
+
+The reduced image starts Sony Music directly, without Xperia Home, the setup wizard or bundled third-party apps. Android services still handle display, input, storage, audio and network access. Features that require removed apps, including DLNA and external sharing, are unavailable. This is a startup profile, not a kiosk lock.
+
 ## Requirements
 
 - A Linux x86-64 host with Docker Engine, Docker Compose v2 with `--wait` support and permission to run Docker. The kernel must support Docker bridge networking and nftables in container network namespaces.

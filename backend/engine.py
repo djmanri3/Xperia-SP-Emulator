@@ -3,7 +3,7 @@ from pathlib import Path
 from adapt import adapt, PROFILE18
 from graphics import emulator_env, selected
 
-PROFILES={'4.1.2':Path('/sdk/api16'),'4.3':Path('/sdk/api18')}
+from firmware import PROFILES, profile
 
 def cpu_args(sdk):
     # Periodic alarms keep classic QEMU responsive during API 18 dexopt.
@@ -14,10 +14,6 @@ def cpu_args(sdk):
 def ready(sdk):
     return sdk is not None and all((sdk/name).is_file() for name in
                                    ('kernel-qemu','ramdisk.img','system.img','userdata.img'))
-
-def profile(meta):
-    if meta.get('model') in ('C5302','C5303','C5306'):
-        return PROFILES.get(meta.get('android'))
 
 TOOLS=Path('/sdk/tools')
 ROOT=Path('/data')

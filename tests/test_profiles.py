@@ -1,4 +1,5 @@
 import gzip
+import json
 import io
 import zipfile
 import sys
@@ -8,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1]/'backend'), *sys.path]):
-    import engine
+    import adapt, engine, walkman
     from adapt import ramdisk, theme_images
 
 
@@ -56,7 +57,7 @@ class Profiles(unittest.TestCase):
                 (sdk/name).write_bytes(b'image')
             self.assertTrue(engine.ready(sdk))
 
-    def build(self, api, goldfish):
+    def build(self, api, goldfish, walkman=False):
         with tempfile.TemporaryDirectory() as tmp:
             sdk=Path(tmp)/api
             sdk.mkdir()
@@ -66,10 +67,81 @@ class Profiles(unittest.TestCase):
                  +entry('fstab.goldfish',b'/storage/sdcard vfat')+entry('TRAILER!!!'))
             src.write_bytes(gzip.compress(raw))
             dest=Path(tmp)/'gold.img'
-            ramdisk(src,dest)
+            ramdisk(src,dest,walkman)
             self.assertEqual(gzip.decompress(src.read_bytes()),raw)
             self.assertFalse(engine.ready(sdk))
             return gzip.decompress(dest.read_bytes())
+
+    def test_enhancement_uses_walkman_preference_bounds(self):
+        xml="""<hierarchy>
+        <node package="com.sonyericsson.music" resource-id="android:id/title" text="ClearAudio+"/>
+        <node package="com.sonyericsson.music" resource-id="android:id/title"
+              text="Mejoras de sonido" bounds="[48,369][398,417]" enabled="true"/>
+        </hierarchy>"""
+        self.assertEqual(walkman.enhancement_position(xml),(223,393))
+        for invalid in (xml.replace('true','false'),xml.replace('ClearAudio+',''),
+                        xml.replace('com.sonyericsson.music','another.app')):
+            with self.assertRaises(ValueError):
+                walkman.enhancement_position(invalid)
+
+    def test_legacy_enhancement_without_resource_ids(self):
+        xml="""<hierarchy><node class="android.widget.ListView">
+        <node><node>
+        <node package="com.sonyericsson.music" class="android.widget.TextView" index="0" text="ClearAudio+"/>
+        <node package="com.sonyericsson.music" class="android.widget.TextView" index="1" text="Description"/>
+        </node></node>
+        <node><node><node package="com.sonyericsson.music" class="android.widget.TextView" index="0"
+              text="Sound enhancements" bounds="[48,369][388,417]" enabled="true"/></node></node>
+        </node></hierarchy>"""
+        self.assertEqual(walkman.enhancement_position(xml),(218,393))
+        with self.assertRaises(ValueError):
+            walkman.enhancement_position(xml.replace('enabled="true"','enabled="false"'))
+
+    def test_walkman_boot_is_opt_in(self):
+        rc=b'on init\non boot\n# fusewrapped'
+        self.assertNotIn(b'sp_walkman',self.build('api18',rc))
+        self.assertIn(b'start sp_walkman',self.build('api18',rc,True))
+        self.assertNotIn(b'sp_walkman',self.build('api16',rc))
+        self.assertIn(b'start sp_walkman',self.build('api16',rc,True))
+
+    @patch.object(adapt.subprocess,'run')
+    @patch.object(adapt,'debug')
+    def test_walkman_removes_home_and_preloads(self, debug, run):
+        music=b'/10/100644/0/0/SemcMusic.apk/100/\n/11/100644/0/0/SemcMusic.odex/42/\n'
+        home=b'/12/100644/0/0/Home.apk/100/\n'
+        preload=b'/13/100644/0/0/extra.apk/100/\n'
+        debug.side_effect=[music+home,preload,preload,music,b'',b'']
+        adapt.trim_walkman('copy.img')
+        self.assertEqual(run.call_args.kwargs['input'].splitlines(),[
+            b'rm /app/Home.apk',b'rm /etc/customization/applications/extra.apk',
+            b'rm /etc/product/applications/extra.apk'])
+
+    @patch.object(walkman,'adapt')
+    def test_walkman_has_separate_disks(self, adapt):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            src=root/'original'
+            src.mkdir()
+            meta=dict(id='original',model='C5303',android='4.3',build='12.1.A.1.205')
+            (src/'meta.json').write_text(json.dumps(meta))
+            for disk in ('system.img','user.img','sd.img'):
+                (src/disk).write_bytes(b'original')
+            dest=walkman.create(src,root)
+            self.assertEqual(json.loads((dest/'meta.json').read_text())['variant'],'walkman')
+            self.assertFalse((dest/'user.img').exists())
+            self.assertFalse((dest/'sd.img').exists())
+            (dest/'system.img').write_bytes(b'changed')
+            self.assertEqual((src/'system.img').read_bytes(),b'original')
+            self.assertEqual(json.loads((src/'meta.json').read_text()),meta)
+            with self.assertRaises(ValueError):
+                walkman.create(dest,root)
+            adapt.assert_called_once()
+            meta.update(android='4.1.2',build='12.0.A.1.257')
+            (src/'meta.json').write_text(json.dumps(meta))
+            legacy=walkman.create(src,root)
+            self.assertNotEqual(legacy,dest)
+            self.assertEqual(adapt.call_args.args[1],engine.PROFILES['4.1.2'])
+            self.assertEqual(json.loads((legacy/'meta.json').read_text())['build'],'12.0.A.1.257 · WALKMAN')
 
     def test_theme_images_are_taken_from_the_import(self):
         apk=io.BytesIO()

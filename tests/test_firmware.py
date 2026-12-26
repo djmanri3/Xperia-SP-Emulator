@@ -1,5 +1,6 @@
-import hashlib,io,struct,tempfile,unittest,zipfile
+import hashlib,io,json,struct,tempfile,unittest,zipfile
 from pathlib import Path
+from unittest.mock import patch
 from backend.firmware import prepare,unsin
 
 def sin(blocks,sector=False):
@@ -43,6 +44,45 @@ class Tests(unittest.TestCase):
         self.assertEqual((self.root/'images'/m['id']/'original.ftf').read_bytes(),src.read_bytes())
         self.assertFalse(list(self.root.rglob('escape')))
         self.assertNotEqual(m['id'],prepare(src,self.root/'images')['id'])
+
+    @patch('backend.firmware.has_walkman',return_value=True)
+    @patch('backend.firmware.props')
+    def test_import_adds_independent_walkman(self, props, has_walkman):
+        root=self.root/'images'
+        for release in ('4.1.2','4.3'):
+            props.return_value={'ro.product.model':'C5303','ro.build.version.release':release}
+            self.img.write_bytes(b'original')
+            result=prepare(self.img,root)
+            normal=root/result['id']
+            music=root/result['walkmanId']
+            meta=json.loads((music/'meta.json').read_text())
+            self.assertEqual(meta['variant'],'walkman')
+            self.assertEqual(meta['sourceId'],normal.name)
+            self.assertEqual(meta['android'],release)
+            self.assertEqual((music/'system.img').read_bytes(),b'original')
+            (music/'system.img').write_bytes(b'edited')
+            self.assertEqual((normal/'system.img').read_bytes(),b'original')
+            self.assertEqual((normal/'original.img').read_bytes(),b'original')
+        self.assertEqual(len(list(root.glob('*/meta.json'))),4)
+
+    @patch('backend.firmware.has_walkman',return_value=False)
+    @patch('backend.firmware.props')
+    def test_no_walkman_for_unsupported_or_missing_app(self, props, has_walkman):
+        self.img.write_bytes(b'image')
+        for model,release in [('C5303','4.4'),('C6603','4.3'),('C5303','4.3')]:
+            props.return_value={'ro.product.model':model,'ro.build.version.release':release}
+            self.assertNotIn('walkmanId',prepare(self.img,self.root/'images'))
+        has_walkman.assert_called_once()
+
+    @patch('backend.firmware.has_walkman',return_value=True)
+    @patch('backend.firmware.props',return_value={'ro.product.model':'C5303','ro.build.version.release':'4.3'})
+    def test_failed_companion_copy_is_not_published(self, props, has_walkman):
+        self.img.write_bytes(b'image')
+        root=self.root/'images'
+        with patch('backend.firmware.stage_walkman',side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                prepare(self.img,root)
+        self.assertFalse(list(root.iterdir()))
 
     def test_reject(self):
         self.img.write_bytes(bytes(1024))

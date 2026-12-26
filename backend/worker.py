@@ -129,6 +129,12 @@ def control(b:dict):
             e.adb('emu','event','send','1:116:1','0:0:0','1:116:0','0:0:0')
         else:
             e.adb('shell','input','keyevent',int(b['code']))
+    elif k=='sound-enhancement':
+        with e.lock:
+            if not e.alive() or json.loads((e.current/'meta.json').read_text()).get('variant')!='walkman':
+                raise ValueError('Selecciona el perfil WALKMAN')
+            from walkman import open_enhancement
+            open_enhancement(e.adb)
     elif k=='touch':
         coords=[max(0,min(int(x),719 if i%2==0 else 1279)) for i,x in enumerate(b['points'])]
         if len(coords) not in (2,4): raise ValueError('Coordenadas inválidas')

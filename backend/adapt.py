@@ -1,6 +1,6 @@
 """Generate disposable Goldfish derivatives. Never edit the source partitions."""
 from pathlib import Path
-import io, zipfile, gzip, shutil, subprocess, tempfile, sys
+import json, os, re, io, zipfile, gzip, shutil, subprocess, tempfile, sys
 
 PROFILE18='wifi-wallpaper-pcm-v4'
 
@@ -73,7 +73,7 @@ service sdcard /system/bin/sdcard /data/media /mnt/shell/emulated 1023 1023
 
 '''+body[end:body.index(b'# fusewrapped')]
 
-def ramdisk(src,dst):
+def ramdisk(src,dst,walkman=False):
     api18=src.parent.name=="api18"
     raw=gzip.decompress(src.read_bytes())
     pos=0
@@ -94,8 +94,22 @@ def ramdisk(src,dst):
             else:
                 body=body.replace(b'/mnt/sdcard',b'/storage/sdcard0').replace(b'symlink /storage/sdcard0 /sdcard',b'symlink /storage/sdcard0 /sdcard\n    symlink /storage/sdcard0 /mnt/sdcard')
                 body+=b'\non post-fs-data\n    mount tmpfs tmpfs /storage mode=0755,uid=0,gid=1000\n    mkdir /storage/sdcard0 0775 system sdcard_rw\n    mount vfat /dev/block/mmcblk0 /storage/sdcard0 nosuid nodev noexec uid=1000,gid=1015,fmask=0002,dmask=0002\n'
+            if walkman:
+                body+=b"""
+on property:init.svc.zygote=running
+    start sp_walkman
+
+service sp_walkman /system/bin/sh /system/etc/sp-walkman.sh
+    class main
+    disabled
+    oneshot
+"""
+
         if name==b'init.rc\0':
             body=body.replace(b'chown system system /sys/power/state',b'chown root root /sys/power/state').replace(b'chmod 0660 /sys/power/state',b'chmod 0444 /sys/power/state')
+            if walkman:
+                body=body.replace(b'service ril-daemon /system/bin/rild\n',
+                                      b'service ril-daemon /system/bin/rild\n    disabled\n')
             if api18:
                 extra=b':'.join(b'/system/framework/'+jar+b'.jar' for jar in
                     b'telephony-msim qcom.fmradio qcmediaplayer WfdCommon com.sonyericsson.uxp com.sonyericsson.uxpres'.split())
@@ -128,10 +142,45 @@ on property:dhcp.eth0.result=ok
 def debug(img,cmd,write=False):
     return subprocess.run(['/usr/sbin/debugfs',*(['-w'] if write else []),'-R',cmd,img],capture_output=True,check=True,timeout=20).stdout
 
+WALKMAN_APPS=set("""
+AudioEffectService BlackThemeBlueAccent DefaultContainerService DownloadProvider DrmProvider
+FusedLocation InputDevices MediaProvider MusicFX SemcIllumination SemcMusic
+SettingsProvider Shell SoundEnhancement SystemUI UserDictionaryProvider textinput-tng
+""".split())
+
+def trim_walkman(img):
+    # Sony also installs bundled third-party apps into /data on first boot.
+    def apps():
+        paths=set()
+        for directory in ('/app','/etc/customization/applications','/etc/product/applications'):
+            for row in debug(img,'ls -p '+directory).decode().splitlines():
+                fields=row.split('/')
+                if len(fields)<7 or fields[1]=='0' or not fields[5].endswith(('.apk','.odex')):
+                    continue
+                if not re.fullmatch(r'[A-Za-z0-9._+-]+',fields[5]):
+                    raise ValueError('Nombre de aplicación inesperado')
+                paths.add(directory+'/'+fields[5])
+        return paths
+
+    names=apps()
+    if '/app/SemcMusic.apk' not in names:
+        raise ValueError('Falta WALKMAN en el firmware')
+    keep={f'/app/{name}.{ext}' for name in WALKMAN_APPS for ext in ('apk','odex')}
+    commands=''.join(f'rm {path}\n' for path in sorted(names-keep))
+    subprocess.run(['/usr/sbin/debugfs','-w','-f','-',img],input=commands.encode(),
+                   capture_output=True,check=True,timeout=60)
+    if apps()!=names & keep:
+        raise ValueError('No se pudo reducir el perfil WALKMAN')
+
 def adapt(d,sdk):
-    ramdisk(sdk/'ramdisk.img',d/'gold.img')
+    walkman=(d/'meta.json').exists() and json.loads((d/'meta.json').read_text()).get('variant')=='walkman'
+    ramdisk(sdk/'ramdisk.img',d/'gold.img',walkman)
     out=d/'working.img'
     shutil.copyfile(d/'system.img',out)
+    if walkman:
+        # Flush the large copy before starting timed debugfs operations.
+        with out.open('rb') as image:
+            os.fsync(image.fileno())
     with tempfile.TemporaryDirectory() as t:
         temp=Path(t)/'part'
         # API 16 init has only 247 property slots. Omit settings for absent
@@ -139,6 +188,8 @@ def adapt(d,sdk):
         props=debug(out,'cat /build.prop')
         unused=(b'persist.cne.',b'persist.actionsafe.',b'persist.gps.',b'debug.mdpcomp.',
                 b'persist.audio.',b'lpa.',b'ro.vendor.extension_library=',b'debug.enable.wl_log=')
+        if walkman:
+            props+=b'\nro.lockscreen.disable.default=true\nro.radio.noril=true\n'
         temp.write_bytes(b''.join(line for line in props.splitlines(True) if not line.startswith(unused)))
         debug(out,'rm /build.prop',True)
         debug(out,f'write {temp} /build.prop',True)
@@ -150,17 +201,22 @@ def adapt(d,sdk):
             debug(out,'rm /lib/hw/'+file+'.msm8960.so',True)
         debug(out,'rm /bin/debuggerd',True)
         components=['bin/debuggerd','bin/qemud','bin/qemu-props','etc/init.goldfish.sh','lib/hw/lights.goldfish.so','lib/hw/sensors.goldfish.so']
+        files=[]
         if sdk.name=='api18':
             theme=debug(out,'cat /app/BlackThemeBlueAccent.apk')
-            files=[('etc/sp-wallpaper.sh',Path(__file__).with_name('wallpaper.sh').read_bytes()),
+            files+=[('etc/sp-wallpaper.sh',Path(__file__).with_name('wallpaper.sh').read_bytes()),
                    ('etc/sp-control.sh',Path(__file__).with_name('control-link.sh').read_bytes())]
             if theme:
                 files.extend(theme_images(theme))
-            for name,data in files:
-                temp.write_bytes(data)
-                debug(out,f'write {temp} /{name}',True)
-                if debug(out,f'cat /{name}')!=data: raise ValueError(name)
-                temp.unlink()
+        if walkman:
+            trim_walkman(out)
+            files.append(('etc/sp-walkman.sh',Path(__file__).with_name('walkman.sh').read_bytes()))
+        for name,data in files:
+            temp.write_bytes(data)
+            debug(out,f'write {temp} /{name}',True)
+            if debug(out,f'cat /{name}')!=data: raise ValueError(name)
+            temp.unlink()
+        if sdk.name=='api18':
             # StartupFlagV2 asks DownloadAgent to write the physical Trim Area.
             # Skip that first-boot activity, leaving the Sony setup wizard intact.
             for suffix in ('apk','odex'):

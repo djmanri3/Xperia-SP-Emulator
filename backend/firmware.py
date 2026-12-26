@@ -3,6 +3,27 @@ from pathlib import Path
 
 GiB = 1 << 30
 
+PROFILES={'4.1.2':Path('/sdk/api16'),'4.3':Path('/sdk/api18')}
+
+def profile(meta):
+    if meta.get('model') in ('C5302','C5303','C5306'):
+        return PROFILES.get(meta.get('android'))
+
+def has_walkman(img):
+    result=subprocess.run(['/usr/sbin/debugfs','-R','stat /app/SemcMusic.apk',img],
+                          capture_output=True,timeout=10)
+    return b'Type: regular' in result.stdout
+
+def stage_walkman(source,meta,staging):
+    key=uuid.uuid4().hex
+    dest=staging/key
+    dest.mkdir()
+    shutil.copyfile(source/'system.img',dest/'system.img')
+    variant=dict(meta,id=key,variant='walkman',sourceId=meta['id'],
+                 build=(meta.get('build') or meta['android'])+' · WALKMAN')
+    (dest/'meta.json').write_text(json.dumps(variant))
+    return dest
+
 def check(ok, msg):
     if not ok:
         raise ValueError(msg)
@@ -47,6 +68,8 @@ def props(img):
     with img.open('rb') as f:
         f.seek(1080)
         check(f.read(2)==b'\x53\xef','Se requiere system.img ext4 sin comprimir')
+        # Flush the extracted image before the timed debugfs probes.
+        os.fsync(f.fileno())
     p=subprocess.run(['/usr/sbin/debugfs','-R','cat /build.prop',img],capture_output=True,timeout=10)
     return dict(re.findall(r'^([\w.]+)=([^\r\n]*)',p.stdout[:65536].decode(errors='replace'),re.M))
 
@@ -87,7 +110,20 @@ def prepare(src,root,name=None):
             meta.update(android=p.get('ro.build.version.release'),model=p.get('ro.product.model') or meta.get('model'),build=p.get('ro.build.display.id') or meta.get('build'),board=p.get('ro.board.platform'))
         check(meta['blocks'] or meta.get('android'),'No se reconoce la partición Android')
         (d/'meta.json').write_text(json.dumps(meta))
-        d.rename(root/meta['id'])
+        # Keep both installations out of the selector until copying succeeds.
+        # As for a normal import, engine.launch builds the derivative on first use.
+        companion=None
+        if profile(meta) and has_walkman(d/'system.img'):
+            companion=stage_walkman(d,meta,Path(temp))
+        original_dir=root/meta['id']
+        d.rename(original_dir)
+        if companion:
+            try:
+                companion.rename(root/companion.name)
+            except OSError:
+                original_dir.rename(d)
+                raise
+            return dict(meta,walkmanId=companion.name)
         return meta
 
 if __name__=='__main__':
