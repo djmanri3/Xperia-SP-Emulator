@@ -1,9 +1,24 @@
-import fcntl, os, subprocess as sp, platform, time, threading
+import json, signal, fcntl, os, subprocess as sp, platform, time, threading
 from pathlib import Path
-from adapt import adapt
+from adapt import adapt, PROFILE18
 from graphics import emulator_env, selected
 
-SDK=Path('/sdk/api16')
+PROFILES={'4.1.2':Path('/sdk/api16'),'4.3':Path('/sdk/api18')}
+
+def cpu_args(sdk):
+    # Periodic alarms keep classic QEMU responsive during API 18 dexopt.
+    if sdk.name=='api18':
+        return ['-cpu','cortex-a9','-tb-size','128','-clock','unix']
+    return ['-cpu','cortex-a8']
+
+def ready(sdk):
+    return sdk is not None and all((sdk/name).is_file() for name in
+                                   ('kernel-qemu','ramdisk.img','system.img','userdata.img'))
+
+def profile(meta):
+    if meta.get('model') in ('C5302','C5303','C5306'):
+        return PROFILES.get(meta.get('android'))
+
 TOOLS=Path('/sdk/tools')
 ROOT=Path('/data')
 proc=None
@@ -24,8 +39,10 @@ def launch(d,ram=1024):
     global proc,current,lease,active_gpu
     with lock:
         if alive(): raise ValueError('Ya hay una sesión activa')
-        if platform.machine()!='x86_64' or not (TOOLS/'emulator64-arm').exists() or not (SDK/'kernel-qemu').exists():
-            raise ValueError('Falta el motor Goldfish de Linux AMD64 o el SDK API 16')
+        sdk=profile(json.loads((d/'meta.json').read_text()))
+        if not sdk: raise ValueError('No hay perfil de arranque para esta imagen')
+        if platform.machine()!='x86_64' or not (TOOLS/'emulator64-arm').exists() or not ready(sdk):
+            raise ValueError(f'Falta el motor Goldfish de Linux AMD64 o el SDK {sdk.name}')
         # Classic QEMU treats a stale PID from another container as an active lock.
         # An advisory file lock survives PID namespace changes and expires on exit.
         if lease: lease.close()
@@ -33,24 +50,56 @@ def launch(d,ram=1024):
         fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
         for disk in ('user.img.lock','sd.img.lock'):
             (d/disk).unlink(missing_ok=True)
-        if not (d/'bridge-system.img').exists(): adapt(d,SDK)
+        stamp=d/'.profile18'
+        upgrade=sdk.name=='api18' and (not stamp.is_file() or stamp.read_text()!=PROFILE18)
+        if upgrade or not (d/'bridge-system.img').exists() or not (d/'gold.img').exists():
+            adapt(d,sdk)
         current=d
         adb('start-server')
         if not (d/'sd.img').exists():
             sp.run(['/usr/sbin/mkfs.fat','-C',d/'sd.img','524288'],check=True)
         mode=selected(d)
         gpu='swiftshader' if mode=='software' else 'host'
-        args=[TOOLS/'emulator64-arm','-sysdir',SDK,'-system',d/'bridge-system.img','-kernel',SDK/'kernel-qemu','-ramdisk',d/'gold.img','-data',d/'user.img','-initdata',SDK/'userdata.img','-sdcard',d/'sd.img','-dns-server','1.1.1.1,8.8.8.8','-netfast','-prop','wifi.interface=eth0','-fixed-scale','-no-audio','-no-snapshot','-gpu',gpu,'-skin','720x1280','-memory',str(ram),'-partition-size','1600','-show-kernel','-prop','qemu.hw.mainkeys=0','-prop','qemu.sf.lcd_density=320','-prop','dalvik.vm.execution-mode=int:fast','-qemu','-cpu','cortex-a8']
+        args=[TOOLS/'emulator64-arm','-sysdir',sdk,'-system',d/'bridge-system.img',
+              '-kernel',sdk/'kernel-qemu','-ramdisk',d/'gold.img','-data',d/'user.img',
+              '-initdata',sdk/'userdata.img','-sdcard',d/'sd.img','-dns-server','1.1.1.1,8.8.8.8',
+              '-netfast','-prop','wifi.interface=eth0','-fixed-scale','-no-audio','-no-snapshot',
+              '-gpu',gpu,'-skin','720x1280','-memory',str(ram),'-partition-size','1600',
+              '-show-kernel','-prop','qemu.hw.mainkeys=0','-prop','qemu.sf.lcd_density=320',
+              '-prop','dalvik.vm.execution-mode=int:fast','-qemu',*cpu_args(sdk)]
         with (d/'boot.log').open('wb') as log:
-            proc=sp.Popen(args,cwd=SDK,stdout=log,stderr=sp.STDOUT,env={**os.environ,**emulator_env(mode),'QT_QPA_PLATFORM_PLUGIN_PATH':str(TOOLS/'lib64/qt/plugins/platforms'),'LD_LIBRARY_PATH':'/sdk/tools/lib64:/sdk/tools/lib64/qt/lib'})
+            proc=sp.Popen(args,cwd=sdk,stdout=log,stderr=sp.STDOUT,env={**os.environ,**emulator_env(mode),'QT_QPA_PLATFORM_PLUGIN_PATH':str(TOOLS/'lib64/qt/plugins/platforms'),'LD_LIBRARY_PATH':'/sdk/tools/lib64:/sdk/tools/lib64/qt/lib'})
 
         active_gpu=mode
         print('Graphics mode:', mode, flush=True)
-        threading.Thread(target=power_policy,args=(proc,),daemon=True).start()
+        if sdk.name=='api18':
+            threading.Thread(target=watch_timer,args=(proc,),daemon=True).start()
+        threading.Thread(target=power_policy,args=(proc,sdk),daemon=True).start()
 
-def power_policy(instance):
+def check_timer(instance):
+    # Classic QEMU can miss an alarm while executing ARM code. Probe its
+    # console independently of Android, which may still be starting adbd.
+    try:
+        adb('emu','avd','status',timeout=3)
+    except sp.TimeoutExpired:
+        # SIGALRM would terminate a process that has not installed its handler.
+        status=Path(f'/proc/{instance.pid}/status').read_text()
+        caught=int(status.split('SigCgt:',1)[1].split()[0],16)
+        if caught & (1 << (signal.SIGALRM-1)) and instance.poll() is None:
+            instance.send_signal(signal.SIGALRM)
+            print('Rearmed Goldfish timer after console timeout',flush=True)
+
+def watch_timer(instance):
+    while instance.poll() is None:
+        time.sleep(8)
+        if instance.poll() is not None: return
+        try: check_timer(instance)
+        except (RuntimeError,OSError): pass
+
+def power_policy(instance,sdk):
     import runtime_audio
-    initialized=False
+    legacy=sdk.name=='api16'
+    initialized=not legacy
     mounted=False
     while instance.poll() is None:
         time.sleep(4)
@@ -60,7 +109,7 @@ def power_policy(instance):
                 initialized=True
                 try: runtime_audio.clock(adb)
                 except Exception as exc: print(f'Audio clock: {exc}',flush=True)
-            if not mounted and os.getenv('XPERIA_SDCARD')=='enabled' and adb('shell','getprop dhcp.eth0.result',timeout=3)=='ok':
+            if legacy and not mounted and os.getenv('XPERIA_SDCARD')=='enabled' and adb('shell','getprop dhcp.eth0.result',timeout=3)=='ok':
                 import sdcard
                 try:
                     sdcard.mount(adb)
@@ -69,8 +118,9 @@ def power_policy(instance):
             if adb('shell','getprop','sys.boot_completed',timeout=3)=='1':
                 import illumination
                 threading.Thread(target=illumination.monitor,args=(instance,adb),daemon=True).start()
-                threading.Thread(target=runtime_audio.sony,args=(instance,adb),daemon=True).start()
                 adb('shell','svc','power','stayon','true',timeout=8)
+                if legacy:
+                    threading.Thread(target=runtime_audio.sony,args=(instance,adb),daemon=True).start()
                 if adb('shell','getprop','dhcp.eth0.result',timeout=3)!='ok':
                     adb('shell','svc','wifi','enable',timeout=12)
                 for _ in range(15):
@@ -82,10 +132,12 @@ def power_policy(instance):
                             try:
                                 if not mounted:
                                     import sdcard
-                                    sdcard.mount(adb)
+                                    sdcard.mount(adb,secondary=not legacy)
                                     mounted=True
-                                adb('shell','am broadcast -a android.intent.action.MEDIA_MOUNTED -d file:///storage/sdcard0',timeout=15)
+                                card='/storage/sdcard0' if legacy else '/storage/removable/sdcard1'
+                                adb('shell',f'am broadcast -a android.intent.action.MEDIA_MOUNTED -d file://{card}',timeout=60)
                             except Exception as exc: print(f'microSD: {exc}',flush=True)
+                        if not legacy: return
                         try:
                             import dlna
                             dlna.start(adb)

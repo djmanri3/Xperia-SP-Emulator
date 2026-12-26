@@ -19,7 +19,7 @@ RUN clang -Wall -Werror -O3 -fPIC -shared native/capture.c -o /capture.so -lX11 
 FROM base AS runtime
 ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1
 COPY backend .
-COPY --from=hal /audio.so .
+COPY --from=hal /audio.so /audio18.so ./
 COPY --from=hal /gralloc.so .
 COPY --from=hal /glx.so .
 COPY --from=hal /capture.so .

@@ -1,8 +1,80 @@
 """Generate disposable Goldfish derivatives. Never edit the source partitions."""
 from pathlib import Path
-import gzip, shutil, subprocess, tempfile, sys
+import io, zipfile, gzip, shutil, subprocess, tempfile, sys
+
+PROFILE18='wifi-wallpaper-pcm-v4'
+
+def theme_images(apk):
+    with zipfile.ZipFile(io.BytesIO(apk)) as theme:
+        for target,resource in [('home','semc_theme_wallpaper.png'),('lock','semc_theme_lockscreen_wallpaper.png')]:
+            for entry in theme.infolist():
+                if entry.filename.endswith('/'+resource) and entry.file_size<=12*1024*1024:
+                    yield f'etc/sp-{target}.png',theme.read(entry)
+                    break
+
+def storage18(body):
+    # Sony's Dalvik mounts per-user storage in each child of Zygote.
+    start=body.index(b'on init\n')
+    end=body.index(b'on boot\n',start)
+    return body[:start]+b'''on init
+    mkdir /mnt/shell/emulated 0700 shell shell
+    mkdir /storage/emulated 0555 root root
+    mkdir /storage/emulated/legacy 0555 root root
+    export EXTERNAL_STORAGE /storage/emulated/legacy
+    export EMULATED_STORAGE_SOURCE /mnt/shell/emulated
+    export EMULATED_STORAGE_TARGET /storage/emulated
+    export SECONDARY_STORAGE /storage/removable/sdcard1
+    export EXTERNAL_STORAGE_USB /storage/removable/usbdisk
+    symlink /storage/emulated/legacy /sdcard
+    symlink /storage/emulated/legacy /mnt/sdcard
+    symlink /storage/emulated/legacy /storage/sdcard0
+    mkdir /storage/removable 0755 system system
+    mkdir /storage/removable/sdcard1 0000 system system
+    mkdir /storage/removable/usbdisk 0000 system system
+    symlink /storage/removable/usbdisk /storage/usbdisk
+    symlink /storage/removable/sdcard1 /storage/sdcard1
+
+on post-fs-data
+    mkdir /data/system/users 0775 system system
+    mkdir /data/system/users/0 0700 system system
+    mkdir /data/app-skin 0771 system system
+    mkdir /data/system/runtime-skin 0770 system system
+    start sp_wallpaper
+    mkdir /data/misc/quipc 0770 gps system
+    mkdir /data/misc/gpsone_d 0770 system gps
+    mkdir /data/misc/location 0770 gps gps
+    mkdir /data/misc/location/mq 0770 gps gps
+    mkdir /data/misc/location/xtwifi 0770 gps gps
+    mkdir /data/media 0770 media_rw media_rw
+    mkdir /data/media/0 0770 media_rw media_rw
+    start sdcard
+    wait /mnt/shell/emulated/0
+    mount none /mnt/shell/emulated/0 /storage/emulated/legacy bind
+
+on property:sys.boot_completed=1
+    start sp_wallpaper
+
+on property:init.svc.dhcpcd_eth0=stopped
+    start sp_control
+
+service sp_control /system/bin/sh /system/etc/sp-control.sh
+    class main
+    disabled
+    oneshot
+
+service sp_wallpaper /system/bin/sh /system/etc/sp-wallpaper.sh
+    class main
+    disabled
+    oneshot
+
+service sdcard /system/bin/sdcard /data/media /mnt/shell/emulated 1023 1023
+    class late_start
+    disabled
+
+'''+body[end:body.index(b'# fusewrapped')]
 
 def ramdisk(src,dst):
+    api18=src.parent.name=="api18"
     raw=gzip.decompress(src.read_bytes())
     pos=0
     result=bytearray()
@@ -12,11 +84,22 @@ def ramdisk(src,dst):
         start=(pos+110+len(name)+3)&~3
         end=start+int(h[54:62],16)
         body=raw[start:end]
+        if api18 and name==b'fstab.goldfish\0':
+            body=body.replace(b'/storage/sdcard',b'/storage/removable/sdcard1')
+            # SystemUI also queries this volume when no USB disk is attached.
+            body+=b'\n/devices/platform/msm_hsusb_host /storage/removable/usbdisk auto nosuid,nodev voldmanaged=usbdisk:auto\n'
         if name==b'init.goldfish.rc\0':
-            body=body.replace(b'/mnt/sdcard',b'/storage/sdcard0').replace(b'symlink /storage/sdcard0 /sdcard',b'symlink /storage/sdcard0 /sdcard\n    symlink /storage/sdcard0 /mnt/sdcard')
-            body+=b'\non post-fs-data\n    mount tmpfs tmpfs /storage mode=0755,uid=0,gid=1000\n    mkdir /storage/sdcard0 0775 system sdcard_rw\n    mount vfat /dev/block/mmcblk0 /storage/sdcard0 nosuid nodev noexec uid=1000,gid=1015,fmask=0002,dmask=0002\n'
+            if api18:
+                body=storage18(body)
+            else:
+                body=body.replace(b'/mnt/sdcard',b'/storage/sdcard0').replace(b'symlink /storage/sdcard0 /sdcard',b'symlink /storage/sdcard0 /sdcard\n    symlink /storage/sdcard0 /mnt/sdcard')
+                body+=b'\non post-fs-data\n    mount tmpfs tmpfs /storage mode=0755,uid=0,gid=1000\n    mkdir /storage/sdcard0 0775 system sdcard_rw\n    mount vfat /dev/block/mmcblk0 /storage/sdcard0 nosuid nodev noexec uid=1000,gid=1015,fmask=0002,dmask=0002\n'
         if name==b'init.rc\0':
             body=body.replace(b'chown system system /sys/power/state',b'chown root root /sys/power/state').replace(b'chmod 0660 /sys/power/state',b'chmod 0444 /sys/power/state')
+            if api18:
+                extra=b':'.join(b'/system/framework/'+jar+b'.jar' for jar in
+                    b'telephony-msim qcom.fmradio qcmediaplayer WfdCommon com.sonyericsson.uxp com.sonyericsson.uxpres'.split())
+                body=body.replace(b'apache-xml.jar',b'apache-xml.jar:'+extra)
             body=body.replace(b'    mkdir /storage 0751 root sdcard_r',b'    mkdir /storage 0751 root sdcard_r\n    setprop wifi.interface eth0\n')
             body=body.replace(b'    mkdir /data/misc/wifi 0770 wifi wifi', b'    mkdir /data/misc/wifi 0770 wifi wifi\n    mkdir /data/misc/dhcp 0770 dhcp wifi')
             body=body.replace(b'--start-system-server\n',b'--start-system-server\n    setenv LD_PRELOAD /system/lib/libspwifi.so\n')
@@ -34,12 +117,12 @@ on property:dhcp.eth0.result=ok
     setprop net.dns1 10.0.2.3
     setprop net.eth0.dns1 10.0.2.3
 '''
-            body=body.replace(b'framework.jar:',b'framework.jar:/system/framework/framework_ext.jar:')
+            if not api18: body=body.replace(b'framework.jar:',b'framework.jar:/system/framework/framework_ext.jar:')
         h[54:62]=b'%08x'%len(body)
         result+=h+raw[pos+110:start]+body
         result+=bytes(-len(result)%4)
         pos=(end+3)&~3
-    if b'framework_ext.jar' not in result: raise ValueError('Ramdisk no compatible')
+    if (b'telephony-msim.jar' if api18 else b'framework_ext.jar') not in result: raise ValueError('Ramdisk no compatible')
     dst.write_bytes(gzip.compress(result))
 
 def debug(img,cmd,write=False):
@@ -66,7 +149,26 @@ def adapt(d,sdk):
         for file in ['gralloc','hwcomposer','copybit','audio.primary','audio_policy','camera']:
             debug(out,'rm /lib/hw/'+file+'.msm8960.so',True)
         debug(out,'rm /bin/debuggerd',True)
-        for file in ['bin/debuggerd','bin/qemud','bin/qemu-props','etc/init.goldfish.sh','lib/hw/lights.goldfish.so','lib/hw/sensors.goldfish.so']:
+        components=['bin/debuggerd','bin/qemud','bin/qemu-props','etc/init.goldfish.sh','lib/hw/lights.goldfish.so','lib/hw/sensors.goldfish.so']
+        if sdk.name=='api18':
+            theme=debug(out,'cat /app/BlackThemeBlueAccent.apk')
+            files=[('etc/sp-wallpaper.sh',Path(__file__).with_name('wallpaper.sh').read_bytes()),
+                   ('etc/sp-control.sh',Path(__file__).with_name('control-link.sh').read_bytes())]
+            if theme:
+                files.extend(theme_images(theme))
+            for name,data in files:
+                temp.write_bytes(data)
+                debug(out,f'write {temp} /{name}',True)
+                if debug(out,f'cat /{name}')!=data: raise ValueError(name)
+                temp.unlink()
+            # StartupFlagV2 asks DownloadAgent to write the physical Trim Area.
+            # Skip that first-boot activity, leaving the Sony setup wizard intact.
+            for suffix in ('apk','odex'):
+                debug(out,f'rm /app/StartupFlagV2.{suffix}',True)
+            # The Sony FUSE daemon requires kernel options absent on Goldfish.
+            debug(out,'rm /bin/sdcard',True)
+            components.append('bin/sdcard')
+        for file in components:
             debug(sdk/'system.img',f'dump /{file} {temp}')
             if not temp.exists(): raise ValueError(file)
             debug(out,f'write {temp} /{file}',True)
@@ -74,8 +176,22 @@ def adapt(d,sdk):
             temp.unlink()
         import hashlib
         debug(out,f'dump /lib/hw/audio.primary.default.so {temp}')
-        if temp.exists() and hashlib.sha256(temp.read_bytes()).hexdigest()=='d29a3af48613136b6841af68b7fa8324681d23cd0ae382a6cd98a2c86643f486':
-            adapter=Path(__file__).resolve().with_name('audio.so')
+        adapters={
+            ('api16','d29a3af48613136b6841af68b7fa8324681d23cd0ae382a6cd98a2c86643f486'):'audio.so',
+            ('api18','232bcaa1b85fa8a93396606481ab080ba1f388ff8c7213c681a5b1ec42f68921'):'audio18.so',
+        }
+        adapter_name=adapters.get((sdk.name,hashlib.sha256(temp.read_bytes()).hexdigest())) if temp.exists() else None
+        if adapter_name:
+            if sdk.name=='api18':
+                # Sony direct and tunnel outputs require Qualcomm hardware.
+                # Route tracks through the stereo mixer implemented by Goldfish.
+                policy=Path(__file__).with_name('audio_policy18.conf')
+                debug(out,'rm /etc/audio_policy.conf',True)
+                debug(out,f'write {policy} /etc/audio_policy.conf',True)
+                debug(out,'set_inode_field /etc/audio_policy.conf mode 0100644',True)
+                if debug(out,'cat /etc/audio_policy.conf')!=policy.read_bytes():
+                    raise ValueError('audio_policy.conf')
+            adapter=Path(__file__).resolve().with_name(adapter_name)
             if not adapter.is_file(): raise ValueError('Falta el adaptador PCM')
             shutil.copyfile(adapter,temp)
             debug(out,f'write {temp} /lib/hw/audio.primary.goldfish.so',True)
@@ -97,5 +213,6 @@ def adapt(d,sdk):
         debug(out,f'write {temp} /lib/libspwifi.so',True)
         if debug(out,'cat /lib/libspwifi.so')!=temp.read_bytes(): raise ValueError('Wi-Fi HAL')
     out.replace(d/'bridge-system.img')
+    if sdk.name=='api18': (d/'.profile18').write_text(PROFILE18)
 
 if __name__=='__main__': adapt(Path(sys.argv[1]),Path(sys.argv[2]))

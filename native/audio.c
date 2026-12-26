@@ -1,4 +1,8 @@
-// Adapter for the C5303 12.0.A.1.257 default output HAL (32-bit ABI).
+// C5303 default output HAL (32-bit ABI). Sony moved open_output_stream
+// from offset 0x70 in 12.0.A.1.257 to 0x6c in 12.1.A.1.205.
+#ifndef OUTPUT_SLOT
+#define OUTPUT_SLOT 28
+#endif
 // Forward the guest's own stereo signed PCM to the isolated Goldfish gateway.
 typedef unsigned int u32;
 typedef struct { u32 tag,version; const char *id,*name,*author; void **methods; void *dso; u32 reserved[25]; } Module;
@@ -74,8 +78,8 @@ static int init(Module *self,const char *name,void ***device) {
     int (*start)(Module*,const char*,void***)=base->methods[0];
     int r=start(base,name,device);
     if(!r) {
-        open_output=(*device)[28];
-        (*device)[28]=stream_open;
+        open_output=(*device)[OUTPUT_SLOT];
+        (*device)[OUTPUT_SLOT]=stream_open;
     }
     return r;
 }

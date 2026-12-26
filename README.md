@@ -1,6 +1,29 @@
 # Sony Xperia SP Web Emulator
 
-Run Sony's Android system and applications on a local Linux server and control the phone from a browser. The browser displays frames from an ARM emulator. The tested firmware is **Xperia SP C5303, Android 4.1.2, build 12.0.A.1.257, Customized NCB**.
+Run Sony's Android system and applications on a local Linux server and control the phone from a browser. The browser displays frames from an ARM emulator. The emulator selects a boot profile from the Xperia SP firmware you import.
+
+## Tested Sony Xperia SP firmware
+
+Both of these **C5303** firmware builds passed the boot test. The emulator creates a separate system image for each installation and leaves the original FTF and extracted `system.img` unchanged.
+
+| Android | Sony build | Customization | Goldfish SDK |
+| --- | --- | --- | --- |
+| 4.1.2 | `12.0.A.1.257` | Customized NCB | API 16 r06 |
+| 4.3 | `12.1.A.1.205` | Customized ME | API 18 r05 |
+
+<details>
+<summary>Original FTF filenames and SHA-256 checksums</summary>
+
+Run `sha256sum` on your FTF to check whether it matches one of the files tested here.
+
+```text
+fb14658c1ce90059b9243deb286ab7b0616afb22d36c439a7096344e2baeb470  Sony_Xperia_SP_C5303_12.0.A.1.257_Customized_NCB.ftf
+ed1f449a71eddc764a725ea0d8a7acb7525ad33df16c66dabe008910434f9cbb  C5303_12.1.A.1.205_Customized_ME--www.SamSony.net--.ftf
+```
+
+</details>
+
+Android 4.3 support is experimental. It uses Sony’s framework and apps with a Goldfish kernel, the API 18 storage service and separate internal and removable storage. Both tested builds support browser PCM audio and host microSD folders. Android 4.3 mounts the folder at `/storage/removable/sdcard1` and routes audio through the stereo mixer. DLNA remains specific to Android 4.1.2. The disposable 4.3 copy skips the Sony StartupFlagV2 activity, which writes to the physical phone’s Trim Area partition. Keep each version in its own installation. Power off the current session before switching.
 
 Bring your own firmware. The local Docker image includes the Android SDK. Sony firmware and user data stay on the host.
 
@@ -29,7 +52,7 @@ Open [the emulator](http://127.0.0.1:8180/) from the host, or `http://<host-ip>:
 
 The `init` service is a one-shot container that creates `data/`, `config/`, `Firmware/` and the shared microSD directory on the host, then chowns `data/` and the microSD directory to UID/GID 1000. This step is required because Docker creates missing bind-mount host directories as root, while the engine runs unprivileged as UID 1000. Without it, firmware uploads fail inside the engine with `[Errno 13] Permission denied`. If you reuse a directory tree that Docker previously created as root, `init` repairs the ownership on the next `docker compose up --wait`.
 
-The registry image includes the SDK installer. On first start, the `sdk` service downloads and verifies the SDK from Google, even if Android is configured for offline use. It exits successfully when ready. The engine mounts the cached SDK volume read-only. Running `docker compose down -v` removes this cache. The phone's files remain in `./data`, which must be writable by UID 1000.
+The registry image includes the SDK installer. On first start, the `sdk` service downloads and verifies the SDK from Google, even if Android is configured for offline use. It exits successfully when ready. An existing API 16 cache is reused when adding API 18. The engine mounts the cached SDK volume read-only. Running `docker compose down -v` removes this cache. The phone's files remain in `./data`, which must be writable by UID 1000.
 
 To update a registry deployment, power off Android, back up `data/`, then run `docker compose pull && docker compose up --wait`. Skip the local build steps below.
 
@@ -43,7 +66,7 @@ docker compose up --build --wait
 
 Open [the emulator](http://127.0.0.1:8180/). Compose builds the images, starts the services in the background and waits for the web API to reach the engine. Android stays off until you select an installation and click **Encender**.
 
-During the build, Docker runs `scripts/setup-sdk.sh` in a separate stage. It downloads Google's Linux SDK Tools 25.2.5 and ARMv7 API 16 system image r06, checks both SHA-256 digests and packages the SDK at `/sdk`. Docker can reuse this stage when you rebuild the app. Keep the resulting image local.
+During the build, Docker runs `scripts/setup-sdk.sh` in a separate stage. It downloads Google's Linux SDK Tools 25.2.5 and the ARMv7 system images for API 16 r06 and API 18 r05, checks all three SHA-256 digests and packages the SDK at `/sdk`. Docker can reuse this stage when you rebuild the app. Keep the resulting image local.
 
 **Upgrading from a host SDK install?** Power off Android before rebuilding. Compose no longer mounts `./sdk`. The first build downloads a fresh copy and leaves your existing SDK and `data/` untouched.
 
@@ -83,9 +106,11 @@ Share only a dedicated folder. By default, apps with storage access can modify o
 
 The **Dispositivo** panel can be hidden entirely: tap its header to collapse the whole panel and a small tab on the right edge brings it back; the choice is remembered between visits. While the panel is hidden, the phone stage expands to the full window width. Next to the fullscreen button, the frame toggle hides the phone bezels, physical keys and logo so the Android screen fills the stage; combined with **Pantalla completa** it gives an edge-to-edge view on a mobile device.
 
+On Android 4.3, the first start after this update rebuilds the disposable system copy and ramdisk automatically. The emulator reads the Xperia home and lock screen defaults from the imported Sony theme and fills in missing images. It preserves existing user images, the original firmware and the virtual disks.
+
 ## Virtual Wi-Fi and Docker bridge
 
-Android connects to **Xperia-Bridge** at boot. Open **Settings → Wi-Fi** to see it. Android's Wi-Fi service manages the virtual station and obtains its address through DHCP. Apps see Wi-Fi even when the host uses Ethernet. The host's default route determines the physical connection. No wireless adapter, router password or host interface name is required. The station advertises one virtual SSID with simulated signal strength and link speed.
+Android 4.1.2 and 4.3 connect to **Xperia-Bridge** at boot. Open **Settings → Wi-Fi** to see it. Android's Wi-Fi service manages the virtual station and obtains its address through DHCP. Apps see Wi-Fi even when the host uses Ethernet. The host's default route determines the physical connection. No wireless adapter, router password or host interface name is required. The station advertises one virtual SSID with simulated signal strength and link speed.
 
 [View the Wi-Fi settings on the tested Xperia SP](docs/xperia-wifi.jpg)
 
@@ -181,7 +206,9 @@ Repeat the scan and recreate the containers when devices or DHCP leases change. 
 
 ## Verify the installation
 
-Once Android finishes booting, run `sh scripts/check-wifi.sh`. This checks boot completion, association, DHCP, the active network and an HTTP request to example.com from Android. It requires online mode. To inspect each step separately, run
+After the Sony lock screen or setup wizard appears, run `sh scripts/check-boot.sh 4.3` or `sh scripts/check-boot.sh 4.1.2` from the checkout. For a separate deployment, append the engine container name as the second argument. The check reads the Android version, API level, boot flag, boot animation status and focused window. It also checks that the core processes keep the same PIDs for 20 seconds.
+
+For either Android version, run `sh scripts/check-wifi.sh`. This checks boot completion, association, DHCP, the active network and an HTTP request to example.com from Android. It requires online mode. To inspect each step separately, run
 
 ```bash
 docker compose exec -T engine adb devices
@@ -192,6 +219,8 @@ docker compose exec -T engine adb shell curl -IsS --max-time 10 http://example.c
 ```
 
 Expect `1`, `ConnectedState`, `SSID: Xperia-Bridge`, a DHCP address, `Active network: WIFI` and an HTTP response. A successful HTTP check confirms DNS and web access. Older TLS libraries, certificates and browser engines can still prevent access to modern websites and discontinued services.
+
+The first Android 4.3 boot can take several minutes while Dalvik optimizes the bundled applications. Check **Consola** for progress. Classic QEMU occasionally stops responding under load. If both the boot log and the display remain frozen, use **Reiniciar** to retry without resetting the disks.
 
 If ADB is offline during startup, wait for Android to finish booting. If it stays offline, wake the screen, check the web diagnostics and inspect the latest `boot.log`. If you disabled Wi-Fi inside Android, turn it on again from Settings. For an unhealthy uplink, check nftables support and the service logs.
 
@@ -227,9 +256,9 @@ After changes to the native adapters or ramdisk, move only `bridge-system.img` o
 ## Architecture and limitations
 
 - **Web** serves React, TypeScript and Vite through FastAPI and communicates with the engine over Unix sockets. If WebRTC cannot connect, video falls back to JPEG frames over WebSocket. The browser keeps two requests in flight to overlap decoding and delivery. It paints at most one frame per display refresh. Audio uses a dedicated WebSocket and Web Audio. Touch gestures go through the emulator console.
-- **Engine** runs the ARMv7 Goldfish emulator, a private X display and ADB. `backend/adapt.py` uses debugfs on a copy of Sony's system partition. It adapts the SDK ramdisk, framework loading, graphics, audio and networking. The profile uses an emulated Cortex-A8, 512–1024 MiB RAM, a 720 × 1280 display and a 512 MiB SD card. OpenGL ES translation can run on Mesa software rendering. Performance depends on host CPU speed.
+- **Engine** runs the ARMv7 Goldfish emulator, a private X display and ADB. `backend/adapt.py` uses debugfs on a copy of Sony's system partition. It adapts the SDK ramdisk, framework loading, graphics, audio and networking. The profiles use an emulated Cortex-A8 (4.1.2) or Cortex-A9 (4.3), 512–1024 MiB RAM, a 720 × 1280 display and a 512 MiB SD card. OpenGL ES translation can run on Mesa software rendering. Performance depends on host CPU speed.
 - **Native adapters** in `native/` handle graphics buffers, stereo PCM and the station protocol expected by [Android API 16 WifiNative](https://android.googlesource.com/platform/frameworks/base/+/android-4.1.2_r1/wifi/java/android/net/wifi/WifiNative.java). Deep kernel suspend is disabled to keep the SD card and ADB available while the screen is off.
-- **Compatibility** covers one running session at a time. Xperia Home, WALKMAN, Album and Movies opened on the tested C5303. C5302 and C5306 on 4.1.2 use the same experimental profile. Android 4.3 needs a separate boot profile. The original Adreno 320, camera, cellular modem, device-specific sensors and full 8 GB storage are not reproduced. The light bar follows the seven stock Sony themes. During active WALKMAN illumination it pulses with PCM levels and samples the cover tint from the portrait Now Playing screen. It retains the last tint for that audio session in the background and otherwise falls back to the theme. Some widgets, codecs and apps may fail.
+- **Compatibility** covers one running session at a time. Xperia Home, WALKMAN, Album and Movies opened on the C5303 with Android 4.1.2. C5302 and C5306 use the same profiles but have not been tested. The original Adreno 320, camera, cellular modem, device-specific sensors and full 8 GB storage are not reproduced. The light bar follows the seven stock Sony themes. During active WALKMAN illumination it pulses with PCM levels and samples the cover tint from the portrait Now Playing screen. It retains the last tint for that audio session in the background and otherwise falls back to the theme. Some widgets, codecs and apps may fail.
 - **Development** uses Python 3.11+ for `python3 -m unittest discover tests` and Node 22 for `npm ci && npm run build`. GitHub Actions tests the `registry` target without the SDK on AMD64 and ARM64. The source deployment builds the final `local` target with the SDK. Booting Android requires the Linux AMD64 SDK executable.
 
 ## License

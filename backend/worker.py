@@ -33,7 +33,7 @@ def status():
         m=json.loads(f.read_text())
         m['gpu']=graphics.preference(f.parent)
         m['saved']=(f.parent/'saved').is_dir()
-        m['compatible']=m.get('android')=='4.1.2' and m.get('model') in ('C5302','C5303','C5306')
+        m['compatible']=e.ready(e.profile(m))
         items.append(m)
     running=e.alive()
     state='Apagado'
@@ -45,7 +45,7 @@ def status():
     return dict(items=items,active=e.current.name if running else None,state=state,
                 gpuModes=graphics.modes(),activeGpu=e.active_gpu if running else None,
                 packets=mixer.packets,audible=time.monotonic()-mixer.last<3,
-                engine=(e.TOOLS/'emulator64-arm').exists() and (e.SDK/'kernel-qemu').exists() and e.platform.machine()=='x86_64')
+                engine=(e.TOOLS/'emulator64-arm').exists() and any(map(e.ready,e.PROFILES.values())) and e.platform.machine()=='x86_64')
 
 @app.get('/logs')
 def logs(key:str):
@@ -101,9 +101,6 @@ def machine(body:dict):
             return {'ok':True}
         if cmd in ('stop','restart'): e.stop()
         if cmd in ('start','restart'):
-            m=json.loads((d/'meta.json').read_text())
-            if m.get('android')!='4.1.2' or m.get('model') not in ('C5302','C5303','C5306'):
-                raise ValueError('No hay perfil de arranque para esta imagen')
             e.launch(d,max(512,min(1024,int(body.get('ram',1024)))))
         elif cmd in ('save','restore','reset'):
             if e.alive(): raise ValueError('Apaga el dispositivo antes de modificar los datos')

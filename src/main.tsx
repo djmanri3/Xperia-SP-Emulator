@@ -179,7 +179,8 @@ function App(){
  <select aria-label="Firmware" disabled={on||!status.items.length} value={item?.id||''} onChange={e=>select(e.target.value)}>{status.items.map(m=><option key={m.id} value={m.id}>{m.model} · {m.android} · {m.build||m.name} · {m.region} · {m.id.slice(0,5)}</option>)}</select></div>
  {item&&<div className="region"><span>{item.region?.replaceAll('_',' ')||'Región desconocida'}</span><button onClick={()=>open('Detalles del firmware')}>Detalles</button></div>}
  {!status.engine&&status.state!=='Conectando'&&<small>Falta el SDK Goldfish AMD64. Consulta README.md.</small>}
- {item&&!item.compatible&&<small>Sin perfil de arranque compatible.</small>}
+ {item&&!item.compatible&&<small>Sin perfil de arranque compatible o SDK sin instalar.</small>}
+ {item?.android==='4.3'&&item.compatible&&<small>{status.state==='Iniciando'?'El primer inicio de Android 4.3 puede tardar varios minutos mientras optimiza las aplicaciones.':'Perfil experimental de Android 4.3. Si activas la carpeta microSD, aparecerá como tarjeta externa.'}</small>}
  <button className="import" disabled={!!busy} onClick={()=>upload('firmware')}><Upload size={16}/>Importar firmware</button>
  <hr/><h2>Controles</h2>
  <button disabled={!on} className="row" onClick={audio}>{sound?<Volume2 size={18}/>:<VolumeX size={18}/>}Audio <span className="meter" title={'Pico recibido '+stats.peak.toFixed(5)}>{sound&&stats.peak>0?'Recibiendo':''}</span><span className={'switch '+(sound?'checked':'')}/></button>

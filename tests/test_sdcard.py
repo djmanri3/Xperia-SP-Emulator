@@ -3,7 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from struct import pack,unpack_from
-from backend.sdcard import Card,filename
+from unittest.mock import patch
+from backend.sdcard import Card,filename,mount
 
 
 class CardTests(unittest.TestCase):
@@ -14,6 +15,20 @@ class CardTests(unittest.TestCase):
         self.root.mkdir()
         self.card=Card(self.root)
         self.addCleanup(self.card.close)
+
+    def test_mount_ticket(self):
+        class TicketCaptured(Exception): pass
+        def adb(command,source,target):
+            if target=='/dev/sp-card-key':
+                ticket=Path(source).read_bytes()
+                self.assertEqual(len(ticket),35)
+                self.assertEqual(ticket[2],expected)
+                raise TicketCaptured
+        for expected in range(4):
+            with self.subTest(flags=expected), patch('backend.sdcard.os.statvfs') as stat:
+                stat.return_value.f_flag=os.ST_RDONLY if expected & 1 else 0
+                with self.assertRaises(TicketCaptured):
+                    mount(adb,self.root,secondary=bool(expected & 2))
 
     def test_roundtrip(self):
         c=self.card

@@ -9,7 +9,7 @@ static inline long call(int n, word a, word b, word c, word d, word e, word f) {
     return r0;
 }
 static word buf[35000];
-static char mountpoint[]="/storage/sdcard0";
+
 static char opts[]="fd=9,rootmode=40000,user_id=0,group_id=0,allow_other,default_permissions,max_read=131072";
 static int transfer(int op,int fd,void *data,word size){
     byte *ptr=data;
@@ -26,6 +26,8 @@ void _start(void){
     byte addr[16]={2,0,0,0,10,0,2,2};
     int one=1;
     if(transfer(3,0,ticket,sizeof ticket))goto fail;
+    // Bit 0 is read-only. Bit 1 selects the removable volume on API 18.
+    const char *mountpoint=(ticket[2]&2)?"/storage/removable/sdcard1":"/storage/sdcard0";
     addr[2]=ticket[0];addr[3]=ticket[1];
     int sock=call(281,2,1,0,0,0,0);
     if(sock<0 || sock==9 || call(283,sock,(word)addr,16,0,0,0))goto fail;

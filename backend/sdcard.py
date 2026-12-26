@@ -241,7 +241,7 @@ def serve(sock,card):
         sock.sendall(pack('<IiQ',16+len(result),status,unique)+result)
 
 
-def mount(adb,root='/microsd'):
+def mount(adb,root='/microsd',secondary=False):
     readonly=bool(os.statvfs(root).f_flag & os.ST_RDONLY)
     check(readonly or os.access(root,os.W_OK),errno.EACCES)
     with socket.socket() as listener:
@@ -250,7 +250,7 @@ def mount(adb,root='/microsd'):
         listener.settimeout(8)
         ticket=os.urandom(32)
         with tempfile.NamedTemporaryFile() as temp:
-            temp.write(pack('!HB',listener.getsockname()[1],readonly)+ticket)
+            temp.write(pack('!HB',listener.getsockname()[1],readonly | (2 if secondary else 0))+ticket)
             temp.flush()
             adb('push',Path(__file__).with_name('sp-sdcard'),'/dev/sp-sdcard')
             adb('push',temp.name,'/dev/sp-card-key')
