@@ -222,10 +222,10 @@ function App(){
  </div>
  <div className="space">
  <div className={'phone '+color}>
- <div className="glass"><div className="ear"/><div className="lens"/><div className="sony">SONY</div>
+ <div className="glass">
  <div className="screen" style={fitStyle} ref={screen} onContextMenu={e=>e.preventDefault()} onPointerDown={e=>pointer(e,'down')} onPointerMove={e=>pointer(e,'move')} onPointerUp={e=>pointer(e,'up')} onPointerCancel={e=>pointer(e,'up')} onLostPointerCapture={e=>pointer(e,'up')}>
  <canvas style={zoom} width="450" height="800" ref={canvas}/><video style={zoom} muted playsInline autoPlay ref={video}/>
- </div><div className="mic"/></div><div className={'led '+(on?'lit':'')} ref={led}/>
+ </div></div><div className={'led '+(on?'lit':'')} ref={led}/>
  {[[24,'Subir volumen'],[25,'Bajar volumen'],[26,'Activar o suspender'],[27,'Cámara']].map(([n,title])=><button key={n} className={'physical k'+n} aria-label={String(title)} title={String(title)} onClick={()=>key(+n)} disabled={!on}/>)}
  </div></div>
  <div className="dock">{icon('Atrás',ArrowLeft,()=>key(4),!on)}{icon('Inicio',House,()=>key(3),!on)}{icon('Aplicaciones recientes',PanelsTopLeft,()=>key(187),!on)}<i/>{icon('Bajar volumen',Volume1,()=>key(25),!on)}{icon('Subir volumen',Volume2,()=>key(24),!on)}{icon('Capturar pantalla',Camera,()=>{const a=document.createElement('a');a.href='/api/frame';a.download='Xperia-'+Date.now()+'.jpg';a.click()},!on)}</div>
